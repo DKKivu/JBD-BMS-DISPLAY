@@ -50,22 +50,28 @@ private:
     lv_obj_t* scr_candidates  = nullptr;
     lv_obj_t* scr_message     = nullptr;
 
-    lv_obj_t* lbl_scan_count  = nullptr;
-    lv_obj_t* spinner_connect = nullptr;
+    lv_obj_t* lbl_scan_count    = nullptr;
+    lv_obj_t* spinner_connect   = nullptr;
     lv_obj_t* lbl_connect_title = nullptr;
     lv_obj_t* lbl_connect_mac   = nullptr;
 
-    lv_obj_t* arc_soc         = nullptr;
-    lv_obj_t* lbl_soc_arc     = nullptr;
-    lv_obj_t* lbl_voltage     = nullptr;
-    lv_obj_t* lbl_current     = nullptr;
-    lv_obj_t* lbl_power       = nullptr;
-    lv_obj_t* lbl_temp        = nullptr;
-    lv_obj_t* lbl_cycles      = nullptr;
-    lv_obj_t* list_container  = nullptr;
-    lv_obj_t* lbl_msg_l1      = nullptr;
-    lv_obj_t* lbl_msg_l2      = nullptr;
-    lv_obj_t* lbl_msg_l3      = nullptr;
+    // Dashboard widgets
+    lv_obj_t* arc_soc       = nullptr;
+    lv_obj_t* lbl_soc_arc   = nullptr;
+    lv_obj_t* lbl_voltage   = nullptr;
+    lv_obj_t* lbl_current   = nullptr;
+    lv_obj_t* lbl_power     = nullptr;
+    lv_obj_t* lbl_temp      = nullptr;
+    lv_obj_t* lbl_cycles    = nullptr;
+    lv_obj_t* lbl_cells     = nullptr;   // NEW
+    lv_obj_t* lbl_ntc       = nullptr;   // NEW
+    lv_obj_t* lbl_rem_ah    = nullptr;   // NEW
+    lv_obj_t* lbl_nom_ah    = nullptr;   // NEW
+
+    lv_obj_t* list_container = nullptr;
+    lv_obj_t* lbl_msg_l1     = nullptr;
+    lv_obj_t* lbl_msg_l2     = nullptr;
+    lv_obj_t* lbl_msg_l3     = nullptr;
 
     std::function<void()>    onScan_;
     std::function<void()>    onCancel_;

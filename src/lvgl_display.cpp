@@ -214,7 +214,6 @@ void LVGLDisplay::createScanningUI() {
     lv_obj_set_style_text_font(lbl_scan_count, &lv_font_montserrat_20, 0);
     lv_obj_align(lbl_scan_count, LV_ALIGN_CENTER, 0, -20);
 
-
     lv_obj_t* btn_cancel = lv_button_create(scr_scanning);
     lv_obj_set_size(btn_cancel, 130, 54);
     lv_obj_align(btn_cancel, LV_ALIGN_BOTTOM_RIGHT, -12, -16);
@@ -290,20 +289,22 @@ void LVGLDisplay::showWaitingForDataScreen(const char* mac) {
 }
 
 /* ================================================================== */
-/*  Dashboard                                                         */
+/*  Dashboard — 3×3 grid for 9 fields                                 */
 /* ================================================================== */
 void LVGLDisplay::createDashboardUI() {
     scr_main = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(scr_main, lv_color_black(), 0);
 
+    // --- Title (top-left) ---
     lv_obj_t* title = lv_label_create(scr_main);
-    lv_label_set_text(title, "JBD BMS MONITOR");
+    lv_label_set_text(title, "JBD BMS");
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 10, 8);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 8, 6);
 
+    // --- SCAN button (top-right) ---
     lv_obj_t* btn_scan = lv_button_create(scr_main);
-    lv_obj_set_size(btn_scan, 90, 34);
+    lv_obj_set_size(btn_scan, 80, 30);
     lv_obj_align(btn_scan, LV_ALIGN_TOP_RIGHT, -8, 4);
     lv_obj_set_style_bg_color(btn_scan, lv_color_hex(0x2266CC), 0);
     lv_obj_add_event_cb(btn_scan, &LVGLDisplay::event_scan_cb,
@@ -312,13 +313,14 @@ void LVGLDisplay::createDashboardUI() {
     lv_label_set_text(lbl_scan, "SCAN");
     lv_obj_center(lbl_scan);
 
+    // --- SOC arc (smaller: 80×80 at left) ---
     arc_soc = lv_arc_create(scr_main);
-    lv_obj_set_size(arc_soc, 100, 100);
-    lv_obj_align(arc_soc, LV_ALIGN_TOP_LEFT, 20, 50);
+    lv_obj_set_size(arc_soc, 80, 80);
+    lv_obj_align(arc_soc, LV_ALIGN_TOP_LEFT, 8, 55);
     lv_arc_set_range(arc_soc, 0, 100);
     lv_arc_set_value(arc_soc, 0);
     lv_obj_set_style_arc_color(arc_soc, lv_color_hex(0x00FF00), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_width(arc_soc, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(arc_soc, 8, LV_PART_INDICATOR);
     lv_obj_set_clickable(arc_soc, false);
 
     lbl_soc_arc = lv_label_create(scr_main);
@@ -327,8 +329,10 @@ void LVGLDisplay::createDashboardUI() {
     lv_obj_set_style_text_font(lbl_soc_arc, &lv_font_montserrat_20, 0);
     lv_obj_align_to(lbl_soc_arc, arc_soc, LV_ALIGN_CENTER, 0, 0);
 
-    const int col_x[] = {150, 240};
-    const int row_y[] = {60, 120, 180};
+    // --- 3×3 grid ---
+    const int col_x[] = {100, 172, 244};
+    const int row_y[] = {40, 108, 176};
+
     auto make_block = [&](int col, int row,
                           const char* caption, lv_obj_t*& out) {
         lv_obj_t* t = lv_label_create(scr_main);
@@ -336,19 +340,32 @@ void LVGLDisplay::createDashboardUI() {
         lv_obj_set_style_text_color(t, lv_color_hex(0xAAAAAA), 0);
         lv_obj_set_style_text_font(t, &lv_font_montserrat_14, 0);
         lv_obj_set_pos(t, col_x[col], row_y[row]);
+        lv_obj_set_clickable(t, false);
 
         out = lv_label_create(scr_main);
         lv_label_set_text(out, "--");
         lv_obj_set_style_text_color(out, lv_color_white(), 0);
         lv_obj_set_style_text_font(out, &lv_font_montserrat_20, 0);
-        lv_obj_set_pos(out, col_x[col], row_y[row] + 20);
+        lv_obj_set_pos(out, col_x[col], row_y[row] + 18);
+        lv_obj_set_clickable(out, false);
     };
-    make_block(0, 0, "Voltage", lbl_voltage);
-    make_block(1, 0, "Current", lbl_current);
-    make_block(0, 1, "Power",   lbl_power);
-    make_block(1, 1, "Temp",    lbl_temp);
-    make_block(0, 2, "Cycles",  lbl_cycles);
 
+    // Row 1: voltage / current / power  (the "hero" values)
+    make_block(0, 0, "Volt",    lbl_voltage);
+    make_block(1, 0, "Amps",    lbl_current);
+    make_block(2, 0, "Watts",   lbl_power);
+
+    // Row 2: temperature / cycles / cell count
+    make_block(0, 1, "Temp",    lbl_temp);
+    make_block(1, 1, "Cycles",  lbl_cycles);
+    make_block(2, 1, "Cells",   lbl_cells);
+
+    // Row 3: remaining Ah / nominal Ah / NTC count
+    make_block(0, 2, "Rem",     lbl_rem_ah);
+    make_block(1, 2, "Nom",     lbl_nom_ah);
+    make_block(2, 2, "NTC",     lbl_ntc);
+
+    // --- hint ---
     lv_obj_t* hint = lv_label_create(scr_main);
     lv_label_set_text(hint, "hold 2s = back/scan");
     lv_obj_set_style_text_color(hint, lv_color_hex(0x666666), 0);
@@ -358,7 +375,7 @@ void LVGLDisplay::createDashboardUI() {
 }
 
 /* ================================================================== */
-/*  Candidate list  (now with RESCAN)                                 */
+/*  Candidate list                                                    */
 /* ================================================================== */
 void LVGLDisplay::createCandidateUI() {
     scr_candidates = lv_obj_create(NULL);
@@ -370,11 +387,6 @@ void LVGLDisplay::createCandidateUI() {
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
-
-  
-
-    // -------- CANCEL button (right bottom) --------
-    
 
     list_container = lv_obj_create(scr_candidates);
     lv_obj_set_size(list_container, 304, 170);
@@ -407,7 +419,6 @@ void LVGLDisplay::createCandidateUI() {
     lv_label_set_text(lbl_c, "CANCEL");
     lv_obj_center(lbl_c);
 
-      // -------- RESCAN button (left bottom) --------
     lv_obj_t* btn_rescan = lv_button_create(scr_candidates);
     lv_obj_set_size(btn_rescan, 90, 32);
     lv_obj_align(btn_rescan, LV_ALIGN_BOTTOM_LEFT, 8, -6);
@@ -461,25 +472,47 @@ void LVGLDisplay::showMessage(const char* l1, const char* l2, const char* l3) {
 
 void LVGLDisplay::showDashboard(const Data& d) {
     if (!d.valid) return;
+
     char buf[24];
 
-    snprintf(buf, sizeof(buf), "%.2f V", d.voltage);
+    // ---- Row 1: voltage / current / power ----
+    snprintf(buf, sizeof(buf), "%.2fV", d.voltage);
     lv_label_set_text(lbl_voltage, buf);
 
-    snprintf(buf, sizeof(buf), "%.2f A", d.current);
+    snprintf(buf, sizeof(buf), "%.2fA", d.current);
     lv_label_set_text(lbl_current, buf);
 
-    snprintf(buf, sizeof(buf), "%.1f W", d.power);
+    snprintf(buf, sizeof(buf), "%.0fW", d.power);
     lv_label_set_text(lbl_power, buf);
 
-    snprintf(buf, sizeof(buf), "%.1f °C", d.temperature);
+    // ---- Row 2: temperature / cycles / cells ----
+    snprintf(buf, sizeof(buf), "%.0f°C", d.temperature);
     lv_label_set_text(lbl_temp, buf);
 
     snprintf(buf, sizeof(buf), "%d", (int)d.cycles);
     lv_label_set_text(lbl_cycles, buf);
 
-    lv_arc_set_value(arc_soc, d.soc);
+    // ⚠️ Field name — if bms_data.h calls this `numCells`, `cells`,
+    //    or `cell_count`, change `d.cellCount` on this line only.
+    snprintf(buf, sizeof(buf), "%d", (int)d.cellCount);
+    lv_label_set_text(lbl_cells, buf);
 
+    // ---- Row 3: remaining Ah / nominal Ah / NTC ----
+    // ⚠️ If remainingCapacity is stored in mAh (e.g. 72000 for 72Ah),
+    //    divide by 1000.0f here: d.remainingCapacity / 1000.0f
+    snprintf(buf, sizeof(buf), "%.0fAh", d.remainingAh);
+    lv_label_set_text(lbl_rem_ah, buf);
+
+    // ⚠️ Same for nominalCapacity — adjust unit if needed.
+    snprintf(buf, sizeof(buf), "%.0fAh", d.nominalAh);
+    lv_label_set_text(lbl_nom_ah, buf);
+
+    // ⚠️ Field name — if it's `numNtc`, `ntcSensors`, etc., adjust here.
+    snprintf(buf, sizeof(buf), "%d", (int)d.ntcCount);
+    lv_label_set_text(lbl_ntc, buf);
+
+    // ---- SOC arc ----
+    lv_arc_set_value(arc_soc, d.soc);
     snprintf(buf, sizeof(buf), "%d%%", (int)d.soc);
     lv_label_set_text(lbl_soc_arc, buf);
 

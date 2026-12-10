@@ -497,6 +497,10 @@ void Application::updateDemoData() {
     d.voltage     = 13.2f + 0.4f * sinf(phase * 1.3f);
     d.power       = d.voltage * d.current;
     d.temperature = 25.0f + 4.0f * sinf(s * 0.1f);
+    d.cellCount         = 4;
+    d.ntcCount          = 3;
+    d.nominalAh   = 100.0f;
+    d.remainingAh = d.nominalAh * (d.soc / 100.0f);
 
     float socf = 50.0f + 45.0f * sinf(s * 0.05f);
     if (socf < 0)   socf = 0;
