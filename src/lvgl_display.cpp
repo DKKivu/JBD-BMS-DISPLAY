@@ -214,18 +214,6 @@ void LVGLDisplay::createScanningUI() {
     lv_obj_set_style_text_font(lbl_scan_count, &lv_font_montserrat_20, 0);
     lv_obj_align(lbl_scan_count, LV_ALIGN_CENTER, 0, -20);
 
-    lv_obj_t* btn_rescan = lv_button_create(scr_scanning);
-    lv_obj_set_size(btn_rescan, 130, 54);
-    lv_obj_align(btn_rescan, LV_ALIGN_BOTTOM_LEFT, 12, -16);
-    lv_obj_set_style_bg_color(btn_rescan, lv_color_hex(0x22AA22), 0);
-    lv_obj_set_style_radius(btn_rescan, 6, 0);
-    lv_obj_add_event_cb(btn_rescan, &LVGLDisplay::event_rescan_cb,
-                        LV_EVENT_CLICKED, this);
-    lv_obj_t* lbl_r = lv_label_create(btn_rescan);
-    lv_label_set_text(lbl_r, "RESCAN");
-    lv_obj_set_style_text_font(lbl_r, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(lbl_r, lv_color_white(), 0);
-    lv_obj_center(lbl_r);
 
     lv_obj_t* btn_cancel = lv_button_create(scr_scanning);
     lv_obj_set_size(btn_cancel, 130, 54);
@@ -239,6 +227,19 @@ void LVGLDisplay::createScanningUI() {
     lv_obj_set_style_text_font(lbl_c, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(lbl_c, lv_color_white(), 0);
     lv_obj_center(lbl_c);
+
+    lv_obj_t* btn_rescan = lv_button_create(scr_scanning);
+    lv_obj_set_size(btn_rescan, 130, 54);
+    lv_obj_align(btn_rescan, LV_ALIGN_BOTTOM_LEFT, 12, -16);
+    lv_obj_set_style_bg_color(btn_rescan, lv_color_hex(0x22AA22), 0);
+    lv_obj_set_style_radius(btn_rescan, 6, 0);
+    lv_obj_add_event_cb(btn_rescan, &LVGLDisplay::event_rescan_cb,
+                        LV_EVENT_CLICKED, this);
+    lv_obj_t* lbl_r = lv_label_create(btn_rescan);
+    lv_label_set_text(lbl_r, "RESCAN");
+    lv_obj_set_style_text_font(lbl_r, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(lbl_r, lv_color_white(), 0);
+    lv_obj_center(lbl_r);
 }
 
 void LVGLDisplay::showScanningUI() {
@@ -370,16 +371,7 @@ void LVGLDisplay::createCandidateUI() {
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
 
-    // -------- RESCAN button (left bottom) --------
-    lv_obj_t* btn_rescan = lv_button_create(scr_candidates);
-    lv_obj_set_size(btn_rescan, 90, 32);
-    lv_obj_align(btn_rescan, LV_ALIGN_BOTTOM_LEFT, 8, -6);
-    lv_obj_set_style_bg_color(btn_rescan, lv_color_hex(0x22AA22), 0);
-    lv_obj_add_event_cb(btn_rescan, &LVGLDisplay::event_rescan_cb,
-                        LV_EVENT_CLICKED, this);
-    lv_obj_t* lbl_r = lv_label_create(btn_rescan);
-    lv_label_set_text(lbl_r, "RESCAN");
-    lv_obj_center(lbl_r);
+  
 
     // -------- CANCEL button (right bottom) --------
     
@@ -414,6 +406,17 @@ void LVGLDisplay::createCandidateUI() {
     lv_obj_t* lbl_c = lv_label_create(btn_cancel);
     lv_label_set_text(lbl_c, "CANCEL");
     lv_obj_center(lbl_c);
+
+      // -------- RESCAN button (left bottom) --------
+    lv_obj_t* btn_rescan = lv_button_create(scr_candidates);
+    lv_obj_set_size(btn_rescan, 90, 32);
+    lv_obj_align(btn_rescan, LV_ALIGN_BOTTOM_LEFT, 8, -6);
+    lv_obj_set_style_bg_color(btn_rescan, lv_color_hex(0x22AA22), 0);
+    lv_obj_add_event_cb(btn_rescan, &LVGLDisplay::event_rescan_cb,
+                        LV_EVENT_CLICKED, this);
+    lv_obj_t* lbl_r = lv_label_create(btn_rescan);
+    lv_label_set_text(lbl_r, "RESCAN");
+    lv_obj_center(lbl_r);
 }
 
 /* ================================================================== */
