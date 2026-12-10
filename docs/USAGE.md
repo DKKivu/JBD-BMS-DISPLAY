@@ -56,7 +56,8 @@ screen space.
 ## BOOT button controls
 
 The CYD BOOT button is GPIO0 and is active-low. A stable two-second press is a
-long press.
+long press. Holding the same button continuously for 10 seconds performs a
+saved-MAC reset regardless of the current application state.
 
 | State | Short press | Long press |
 |---|---|---|
@@ -68,6 +69,22 @@ long press.
 
 Touch and button actions are complementary; the global two-second touch hold
 is implemented separately from the physical-button state handler.
+
+### Clear the saved BMS
+
+Hold the BOOT button for 10 continuous seconds to forget the last successfully
+connected BMS. The application:
+
+1. Stops scanning or disconnects the active BLE client.
+2. Removes the saved BMS MAC from NVS and RAM.
+3. Cancels demo, retry, automatic-connect, and selection state.
+4. Shows `MAC CLEARED`, `READY TO PAIR`, and `TAP START TO SCAN`.
+5. Returns to the start screen after the status banner times out.
+
+The action clears the BMS address only. Saved touch calibration is preserved.
+Because a two-second long press is detected before the ten-second reset, the
+current state's normal long-press action may run while the button is still held;
+the reset still executes when the hold reaches ten seconds.
 
 ## Candidate list
 
@@ -133,21 +150,24 @@ screen.
 
 ## Clearing saved data
 
-There is no on-screen clear command.
+There is no on-screen clear command. The supported runtime method for clearing
+the saved BMS is to hold the physical BOOT button continuously for 10 seconds.
 
 - The last BMS MAC is stored by `PreferencesLastMacStore` in NVS namespace
   `jbd`, key `lastMac`.
 - Touch calibration is stored in NVS namespace `touch`, key `cal`.
 
-For development, values can be cleared temporarily in source and then restored
-before committing, or `config::kTouchForceCalibrate` can force a new touch
-calibration. A normal reboot or power cycle does not clear NVS.
+The BOOT hold removes only the `lastMac` key. It does not clear touch
+calibration. For development, `config::kTouchForceCalibrate` can force a new
+touch calibration. A normal reboot or power cycle does not clear either stored
+value.
 
 ## Serial diagnostics
 
 Serial output is available at 115200 baud and reports state transitions, scan
 results, connection attempts, retry attempts, touch actions, parser errors, and
-BLE diagnostics.
+BLE diagnostics. It also reports when the BOOT reset hold starts and confirms
+when the saved MAC is cleared.
 
 ## Limits and safety
 

@@ -66,6 +66,7 @@ Edit [include/config.h](../include/config.h) for:
 - Default BMS MAC address
 - Basic-information request bytes
 - Scan, connect, polling, timeout, retry, refresh, and debounce timings
+- Ten-second BOOT hold threshold for clearing the saved BMS MAC
 - Maximum number of candidates
 - Fallback battery capacity
 - Touch calibration/NVS settings
@@ -77,8 +78,9 @@ machine-specific environment files.
 
 ## Code organization
 
-- `Application` owns state transitions, physical-button behavior, touch action
-  requests, reconnects, polling, demo mode, and dashboard scheduling.
+- `Application` owns state transitions, physical-button behavior, the
+  ten-second BOOT MAC-reset gesture, touch action requests, reconnects,
+  polling, demo mode, and dashboard scheduling.
 - `NimbleBmsClient` owns BLE discovery, candidate ordering, connection
   validation, GATT writes, and notification delivery.
 - `FrameParser` assembles fragmented BLE notifications, validates JBD basic
@@ -144,6 +146,12 @@ Two NVS areas are used:
 
 Normal reboot and upload operations do not clear NVS.
 
+`Application::checkBootMacResetHold()` polls the active-low BOOT pin in the
+main loop. Once `kVeryLongPressMs` is reached, `resetStoredMac()` stops or
+disconnects BLE, clears `lastMac` through `ILastMacStore`, clears connection
+and retry state, and displays a confirmation banner. This is intentionally
+separate from the ordinary debounced two-second button handler.
+
 ## Verification checklist
 
 Before submitting firmware changes:
@@ -159,8 +167,11 @@ Before submitting firmware changes:
 8. Reboot and verify touch calibration persists.
 9. Verify the last connected device is prioritized during a later scan.
 10. Test changing to another BMS and saving its MAC after success.
-11. Disconnect the BMS radio and verify retry, timeout, and error return paths.
-12. Confirm the status LED and 115200-baud serial diagnostics remain useful.
+11. Hold BOOT for 10 seconds and verify BLE stops, the `MAC CLEARED`
+    confirmation appears, the saved BMS MAC is removed, and touch calibration
+    remains available after reboot.
+12. Disconnect the BMS radio and verify retry, timeout, and error return paths.
+13. Confirm the status LED and 115200-baud serial diagnostics remain useful.
 
 ## Automated tests
 

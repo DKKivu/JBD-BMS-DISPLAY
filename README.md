@@ -12,6 +12,7 @@ shows live battery telemetry on the CYD's ST7789 color display.
 - Candidate ordering by saved device, configured default MAC, and signal strength
 - Manual candidate selection and connection
 - Last successfully connected BMS address stored in NVS
+- Ten-second BOOT-button hold to clear the saved BMS address and restart pairing
 - SOC arc plus voltage, current, power, temperature, and cycle count
 - Connection-loss and data-timeout retries
 - Status LED and serial diagnostics
@@ -91,7 +92,9 @@ crosshair prompts to calibrate touch input. Calibration is saved in NVS.
   associated with the current state, such as cancel, connect, scan, or leave
   demo mode.
 - **CYD BOOT button:** also provides short-press and two-second long-press
-  actions as described in [docs/USAGE.md](docs/USAGE.md).
+  actions as described in [docs/USAGE.md](docs/USAGE.md). Hold BOOT continuously
+  for 10 seconds to clear the saved BMS MAC address, stop the active BLE
+  session, and prepare to pair another device.
 
 The firmware requests JBD basic-information data every three seconds. If data
 stops for 15 seconds or the BLE link is lost, it retries the saved device up to
@@ -138,6 +141,9 @@ count, but the current dashboard does not render those fields.
   validation after connection.
 - If upload fails, hold the CYD BOOT button while resetting the board, then
   retry.
+- To forget the last BMS without modifying source, hold the BOOT button
+  continuously for 10 seconds. The display confirms `MAC CLEARED`, then
+  returns to the start screen.
 - To select a different BMS, tap SCAN on the dashboard, choose another
   candidate, and hold it for two seconds.
 
