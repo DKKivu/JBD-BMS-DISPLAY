@@ -2,6 +2,7 @@
 #include "config.h"
 #include <Arduino.h>
 #include <cstring>
+#include <cmath>
 
 namespace bms {
 
@@ -21,9 +22,8 @@ void Application::begin() {
     Serial.println(" CYD ESP32 + ST7789 + LVGL");
     Serial.println("==============================");
 
-    // CYD red LED on GPIO4 is ACTIVE-LOW: HIGH = off, LOW = on
     pinMode(ledPin_, OUTPUT);
-    digitalWrite(ledPin_, HIGH);   // start with LED off
+    digitalWrite(ledPin_, HIGH);
 
     mainBtn_.begin();
     bootBtn_.begin();
@@ -33,15 +33,13 @@ void Application::begin() {
 
     lastMac_ = store_.load();
     setState(SystemState::Idle);
+    display_.showStartScreen();
 
     if (!lastMac_.empty()) {
-        Serial.printf("[SYSTEM] Auto-connect to %s\n", lastMac_.c_str());
-        display_.showMessage("JBD MONITOR", "RECONNECTING", lastMac_.c_str());
-        autoConnect_ = true;
-        startScan();
+        Serial.printf("[SYSTEM] Last device remembered: %s\n", lastMac_.c_str());
+        Serial.println("[SYSTEM] Tap START on screen to reconnect");
     } else {
-        display_.showMessage("JBD MONITOR", "READY", "PRESS BTN/BOOT TO SCAN");
-        Serial.println("[SYSTEM] No last device. Press BOOT (GPIO0) to scan");
+        Serial.println("[SYSTEM] No last device. Tap START or DEMO");
     }
 }
 
@@ -55,10 +53,27 @@ void Application::loop() {
 
     handleButtons(shortPress, longPress);
 
+    // Live scan counter update (throttled to 3 Hz)
+    SystemState sCurr;
+    portENTER_CRITICAL(&mux_);
+    sCurr = state_;
+    portEXIT_CRITICAL(&mux_);
+    if (sCurr == SystemState::Scanning &&
+        millis() - lastScanStatusUpdate_ > 300) {
+        display_.updateScanStatus(client_.candidateCount());
+        lastScanStatusUpdate_ = millis();
+    }
+
     checkConnection();
+    checkConnectDeadline();
     checkDataTimeout();
     requestDataPeriodically();
     drawDashboardIfDue();
+
+    if (errorPending_ && millis() - errorPendingAt_ >= config::kErrorDisplayMs) {
+        errorPending_ = false;
+        display_.showStartScreen();
+    }
 
     delay(10);
 }
@@ -75,16 +90,17 @@ void Application::setState(SystemState s) {
 
     switch (s) {
         case SystemState::Idle:
-            display_.showMessage("JBD MONITOR", "SCAN STOPPED", "PRESS TO SCAN");
+            if (!errorPending_) display_.showStartScreen();
             break;
         case SystemState::Scanning:
-            display_.showMessage("JBD MONITOR", "SCANNING BLE", "PRESS TO CANCEL");
+            display_.showScanningUI();
+            lastScanStatusUpdate_ = 0;
             break;
         case SystemState::Selecting:
             drawCandidateList();
             break;
         case SystemState::Disconnected:
-            display_.showMessage("DISCONNECTED", "PRESS TO SCAN");
+            display_.showMessage("DISCONNECTED", "TAP START TO RETRY");
             break;
         default:
             break;
@@ -92,6 +108,8 @@ void Application::setState(SystemState s) {
 }
 
 void Application::handleButtons(bool shortPress, bool longPress) {
+    if (demoMode_) return;
+
     SystemState s;
     portENTER_CRITICAL(&mux_);
     s = state_;
@@ -112,7 +130,7 @@ void Application::handleButtons(bool shortPress, bool longPress) {
                     client_.candidateCount() == 0) {
                     autoConnect_ = false;
                     stopScan();
-                    display_.showMessage("NO JBD FOUND", "SCAN FINISHED", "PRESS TO RETRY");
+                    display_.showMessage("NO JBD FOUND", "SCAN FINISHED", "TAP START TO RETRY");
                 }
             }
             break;
@@ -131,7 +149,7 @@ void Application::handleButtons(bool shortPress, bool longPress) {
         case SystemState::Retrying:
             if (shortPress) {
                 retryCount_ = 0;
-                setState(SystemState::Disconnected);
+                setState(SystemState::Idle);
             } else if (millis() - retryScheduledAt_ >= config::kRetryDelayMs) {
                 performRetry();
             }
@@ -148,12 +166,14 @@ void Application::handleButtons(bool shortPress, bool longPress) {
 }
 
 void Application::startScan() {
+    errorPending_ = false;
     client_.disconnect();
     selectIndex_ = 0;
     client_.startScan(config::kDefaultMac, lastMac_.c_str());
 
-    scanStartedAt_   = millis();
-    settleStartedAt_ = millis();
+    scanStartedAt_        = millis();
+    settleStartedAt_      = millis();
+    lastScanStatusUpdate_ = 0;
     setState(SystemState::Scanning);
 }
 
@@ -203,7 +223,7 @@ void Application::drawCandidateList() {
 }
 
 void Application::connectToSelected() {
-    if (selectIndex_ >= client_.candidateCount()) return;
+    if (selectIndex_ < 0 || selectIndex_ >= client_.candidateCount()) return;
     const char* mac = client_.candidateAt(selectIndex_).mac;
     if (attemptConnect(mac)) return;
 
@@ -214,6 +234,14 @@ void Application::connectToSelected() {
 
 bool Application::attemptConnect(const char* mac) {
     if (client_.isConnected()) client_.disconnect();
+
+    if (connectDeadlineAt_ == 0) {
+        portENTER_CRITICAL(&mux_);
+        connectDeadlineAt_ = millis() + config::kConnectDeadlineMs;
+        portEXIT_CRITICAL(&mux_);
+        Serial.printf("[DEADLINE] armed for %lums\n",
+                      (unsigned long)config::kConnectDeadlineMs);
+    }
 
     setState(SystemState::Connecting);
     display_.showMessage("CONNECTING", mac, "CHECKING JBD");
@@ -278,6 +306,7 @@ void Application::performRetry() {
 }
 
 void Application::checkConnection() {
+    if (demoMode_) return;
     SystemState s;
     portENTER_CRITICAL(&mux_);
     s = state_;
@@ -295,7 +324,57 @@ void Application::checkConnection() {
     }
 }
 
+void Application::checkConnectDeadline() {
+    if (demoMode_) return;
+
+    uint32_t    deadline;
+    SystemState s;
+    portENTER_CRITICAL(&mux_);
+    deadline = connectDeadlineAt_;
+    s        = state_;
+    portEXIT_CRITICAL(&mux_);
+
+    if (deadline == 0)       return;
+    if (millis() < deadline) return;
+
+    if (s == SystemState::Data) {
+        portENTER_CRITICAL(&mux_);
+        connectDeadlineAt_ = 0;
+        portEXIT_CRITICAL(&mux_);
+        return;
+    }
+
+    if (s != SystemState::Connecting &&
+        s != SystemState::Connected  &&
+        s != SystemState::Retrying) {
+        portENTER_CRITICAL(&mux_);
+        connectDeadlineAt_ = 0;
+        portEXIT_CRITICAL(&mux_);
+        return;
+    }
+
+    abortConnectSession("30s timeout");
+}
+
+void Application::abortConnectSession(const char* why) {
+    Serial.printf("[ABORT] %s\n", why);
+    client_.disconnect();
+
+    portENTER_CRITICAL(&mux_);
+    connectDeadlineAt_ = 0;
+    state_             = SystemState::Idle;
+    portEXIT_CRITICAL(&mux_);
+
+    retryCount_     = 0;
+    autoConnect_    = false;
+    errorPending_   = true;
+    errorPendingAt_ = millis();
+
+    display_.showMessage("CONNECTION FAILED", why, "RETURNING TO TITLE");
+}
+
 void Application::checkDataTimeout() {
+    if (demoMode_) return;
     SystemState s;
     uint32_t last;
     portENTER_CRITICAL(&mux_);
@@ -316,6 +395,7 @@ void Application::checkDataTimeout() {
 }
 
 void Application::requestDataPeriodically() {
+    if (demoMode_) return;
     SystemState s;
     portENTER_CRITICAL(&mux_);
     s = state_;
@@ -331,25 +411,32 @@ void Application::requestDataPeriodically() {
 }
 
 void Application::onDataReceived(const Data& d) {
+    if (demoMode_) return;
+
     bool becameData = false;
     portENTER_CRITICAL(&mux_);
     lastData_   = d;
     lastDataAt_ = millis();
     if (state_ == SystemState::Connected) {
-        state_     = SystemState::Data;
-        becameData = true;
+        state_             = SystemState::Data;
+        connectDeadlineAt_ = 0;
+        becameData         = true;
     }
     portEXIT_CRITICAL(&mux_);
 
     if (becameData) {
-        Serial.printf("[STATE] %s -> %s\n",
-                      stateName(SystemState::Connected),
-                      stateName(SystemState::Data));
+        Serial.println("[STATE] Connected -> Data (deadline disarmed)");
     }
 }
 
 void Application::drawDashboardIfDue() {
     if (millis() - lastDashboardAt_ < config::kDashboardFpsMs) return;
+    lastDashboardAt_ = millis();
+
+    if (demoMode_) {
+        updateDemoData();
+        return;
+    }
 
     SystemState s;
     Data snapshot;
@@ -360,11 +447,55 @@ void Application::drawDashboardIfDue() {
 
     if (s != SystemState::Data) return;
 
-    lastDashboardAt_ = millis();
     display_.showDashboard(snapshot);
 }
 
+void Application::exitDemo() {
+    if (!demoMode_) return;
+    Serial.println("[DEMO] exiting demo mode");
+    demoMode_     = false;
+    errorPending_ = false;
+    setState(SystemState::Idle);
+    display_.showStartScreen();
+}
+
+void Application::updateDemoData() {
+    if (!demoMode_) return;
+
+    const uint32_t t_ms = millis() - demoStartedAt_;
+    const float    s    = t_ms / 1000.0f;
+
+    Data d{};
+    d.valid = true;
+
+    const float phase = s * 0.2f;
+    d.current     = 8.0f * sinf(phase);
+    d.voltage     = 13.2f + 0.4f * sinf(phase * 1.3f);
+    d.power       = d.voltage * d.current;
+    d.temperature = 25.0f + 4.0f * sinf(s * 0.1f);
+
+    float socf = 50.0f + 45.0f * sinf(s * 0.05f);
+    if (socf < 0)   socf = 0;
+    if (socf > 100) socf = 100;
+    d.soc = (int)socf;
+
+    d.cycles = 42;
+
+    display_.showDashboard(d);
+}
+
 void Application::updateLed() {
+    if (demoMode_) {
+        static uint32_t lastBlink = 0;
+        static bool     st        = false;
+        if (millis() - lastBlink >= 800) {
+            st = !st;
+            digitalWrite(ledPin_, st ? LOW : HIGH);
+            lastBlink = millis();
+        }
+        return;
+    }
+
     static uint32_t lastBlink = 0;
     static bool     ledState  = false;
 
@@ -373,7 +504,6 @@ void Application::updateLed() {
     s = state_;
     portEXIT_CRITICAL(&mux_);
 
-    // CYD red LED on GPIO4 is ACTIVE-LOW: LOW = on, HIGH = off
     const bool blink = (s == SystemState::Scanning ||
                         s == SystemState::Connecting ||
                         s == SystemState::Retrying);
@@ -384,9 +514,9 @@ void Application::updateLed() {
             lastBlink = millis();
         }
     } else if (s == SystemState::Data) {
-        digitalWrite(ledPin_, LOW);    // steady on
+        digitalWrite(ledPin_, LOW);
     } else {
-        digitalWrite(ledPin_, HIGH);   // off
+        digitalWrite(ledPin_, HIGH);
     }
 }
 

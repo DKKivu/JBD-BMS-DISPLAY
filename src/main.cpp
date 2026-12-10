@@ -1,17 +1,16 @@
-// src/main.cpp
 #include "config.h"
 #include "button.h"
-#include "lvgl_display.h"   // <-- Changed from ssd1306_display.h
+#include "lvgl_display.h"
 #include "nimble_bms_client.h"
 #include "last_mac_store.h"
 #include "app.h"
 
-static bms::LVGLDisplay g_display;   // <-- Changed
-static bms::NimbleBmsClient g_client;
+static bms::LVGLDisplay             g_display;
+static bms::NimbleBmsClient         g_client;
 static bms::PreferencesLastMacStore g_store;
-static bms::Button g_bootButton(config::kButtonBoot,
-                                config::kButtonDebounceMs,
-                                config::kLongPressMs);
+static bms::Button                  g_bootButton(config::kButtonBoot,
+                                                 config::kButtonDebounceMs,
+                                                 config::kLongPressMs);
 
 static bms::Application g_app(g_client, g_display, g_store,
                               g_bootButton, g_bootButton,
@@ -21,9 +20,18 @@ void setup() {
     Serial.begin(115200);
     delay(500);
     g_app.begin();
+
+    // Wire UI callbacks → Application methods
+    g_display.setStartCallback    ([]()      { g_app.requestStart();         });
+    g_display.setDemoCallback     ([]()      { g_app.requestDemo();          });
+    g_display.setScanCallback     ([]()      { g_app.requestScan();          });
+    g_display.setRescanCallback   ([]()      { g_app.requestRescan();        });
+    g_display.setCancelCallback   ([]()      { g_app.requestCancel();        });
+    g_display.setConnectCallback  ([](int i) { g_app.requestConnect(i);      });
+    g_display.setLongPressCallback([]()      { g_app.requestPrimaryAction(); });
 }
 
 void loop() {
     g_app.loop();
-    g_display.lvglTick(); // <-- Add this line to let LVGL process UI events
+    g_display.lvglTick();
 }
