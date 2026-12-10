@@ -40,11 +40,15 @@ void Application::begin() {
     } else {
         Serial.println("[SYSTEM] No last device. Tap START or DEMO");
     }
+    Serial.println("[SYSTEM] Hold BOOT for 10s to clear saved MAC");
 }
 
 void Application::loop() {
     mainBtn_.update();
     bootBtn_.update();
+
+    checkBootMacResetHold();   // 10 s BOOT hold -> MAC reset
+
     updateLed();
 
     const bool shortPress = mainBtn_.consumeShortPress() || bootBtn_.consumeShortPress();
@@ -252,9 +256,6 @@ bool Application::attemptConnect(const char* mac) {
     }
 
     setState(SystemState::Connecting);
-
-    // Show CONNECTING spinner and FORCE-RENDER it to the panel
-    // BEFORE the blocking connectByMac() call.
     display_.showConnectingScreen(mac);
     display_.forceRender();
     delay(50);
@@ -541,6 +542,66 @@ void Application::updateLed() {
     } else {
         digitalWrite(ledPin_, HIGH);
     }
+}
+
+/* ------------------------------------------------------------------ */
+/*  10 s BOOT hold → clear saved MAC                                  */
+/* ------------------------------------------------------------------ */
+void Application::checkBootMacResetHold() {
+    static bool     bootWasDown         = false;
+    static uint32_t bootDownAt          = 0;
+    static bool     veryLongPressFired  = false;
+
+    const bool     bootDown = (digitalRead(config::kButtonBoot) == LOW);
+    const uint32_t now      = millis();
+
+    if (bootDown && !bootWasDown) {
+        // press-start edge
+        bootDownAt         = now;
+        veryLongPressFired = false;
+        Serial.printf("[BOOT] hold started (reset in %lums)\n",
+                      (unsigned long)config::kVeryLongPressMs);
+    }
+
+    if (bootDown && !veryLongPressFired &&
+        (now - bootDownAt) >= config::kVeryLongPressMs) {
+        veryLongPressFired = true;
+        resetStoredMac();
+    }
+
+    bootWasDown = bootDown;
+}
+
+void Application::resetStoredMac() {
+    Serial.println("[BOOT] 10s reached -> MAC reset");
+
+    // Stop BLE & disconnect
+    client_.stopScan();
+    if (client_.isConnected()) client_.disconnect();
+
+    // Clear saved MAC (NVS + RAM)
+    store_.clear();
+    lastMac_.clear();
+
+    // Reset internal flags
+    demoMode_     = false;
+    errorPending_ = false;
+    autoConnect_  = false;
+    retryCount_   = 0;
+    selectIndex_  = 0;
+
+    portENTER_CRITICAL(&mux_);
+    connectDeadlineAt_ = 0;
+    state_             = SystemState::Idle;
+    portEXIT_CRITICAL(&mux_);
+
+    // Confirmation banner for kErrorDisplayMs, then auto-return to START
+    errorPending_            = true;
+    errorPendingAt_          = millis();
+    errorReturnToCandidates_ = false;
+
+    display_.showMessage("MAC CLEARED", "READY TO PAIR", "TAP START TO SCAN");
+    display_.forceRender();
 }
 
 }  // namespace bms

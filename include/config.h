@@ -10,10 +10,10 @@ inline constexpr uint8_t  kOledScl    = 7;
 inline constexpr uint8_t  kOledAddr   = 0x3C;
 inline constexpr int8_t   kOledReset  = -1;
 
-// ---- CYD pins (CHANGED from ESP32-C3) ----
-inline constexpr uint8_t  kButtonMain = 0;   // was 4  -> CYD BOOT/GPIO0 (single button reused)
-inline constexpr uint8_t  kButtonBoot = 0;   // was 9  -> CYD BOOT/GPIO0
-inline constexpr uint8_t  kLedPin     = 4;   // was 8  -> CYD red LED (active-LOW)
+// ---- CYD pins ----
+inline constexpr uint8_t  kButtonMain = 0;   // CYD BOOT/GPIO0
+inline constexpr uint8_t  kButtonBoot = 0;   // CYD BOOT/GPIO0 (same button)
+inline constexpr uint8_t  kLedPin     = 4;   // CYD red LED (active-LOW)
 
 // ---- Screen ----
 inline constexpr int      kScreenWidth  = 320;
@@ -27,13 +27,14 @@ inline constexpr const char* kDefaultMac     = "aa:c2:37:08:76:5d";
 
 inline constexpr uint8_t kCmdBasic[] = { 0xDD, 0xA5, 0x03, 0x00, 0xFF, 0xFD, 0x77 };
 
-// ---- Scan / poll / retry (unchanged values from your repo) ----
+// ---- Scan / poll / retry ----
 inline constexpr uint32_t kScanTimeoutMs     = 20000;
 inline constexpr uint32_t kScanSettleMs      = 1500;
 inline constexpr uint32_t kRequestIntervalMs = 3000;
 inline constexpr uint32_t kDataTimeoutMs     = 15000;
 inline constexpr uint32_t kButtonDebounceMs  = 40;
 inline constexpr uint32_t kLongPressMs       = 2000;
+inline constexpr uint32_t kVeryLongPressMs   = 10000;   // 10 s BOOT hold = MAC reset
 inline constexpr uint32_t kBleConnectTimeout = 5000;
 inline constexpr uint32_t kRetryDelayMs      = 3000;
 inline constexpr uint32_t kDashboardFpsMs    = 100;
@@ -46,11 +47,7 @@ inline constexpr float    kBatteryCapacityAh = 100.0f;
 inline constexpr const char* kNvsNamespace  = "jbd";
 inline constexpr const char* kNvsKeyLastMac = "lastMac";
 
-// =====================================================================
-//  NEW — required by lvgl_display.cpp / app.cpp on CYD
-// =====================================================================
-
-// Touch calibration (NVS-persisted)
+// ---- Touch calibration (NVS-persisted) ----
 inline constexpr char     kNvsTouchNamespace[] = "touch";
 inline constexpr char     kNvsTouchKey[]       = "cal";
 inline constexpr uint8_t  kCalTouchSize        = 15;
@@ -58,10 +55,10 @@ inline constexpr uint32_t kCalTouchColorFg     = 0xFFFF;
 inline constexpr uint32_t kCalTouchColorBg     = 0x0000;
 inline constexpr bool     kTouchForceCalibrate = false;
 
-// 2-second touch long-press
+// ---- Touch long-press (2 s) ----
 inline constexpr uint32_t kLongPressScanMs = 2000;
 
-// Security deadline + error banner
+// ---- Security deadline + error banner ----
 inline constexpr uint32_t kConnectDeadlineMs = 30000;
 inline constexpr uint32_t kErrorDisplayMs    = 3000;
 

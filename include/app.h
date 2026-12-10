@@ -27,7 +27,7 @@ public:
     void loop();
 
     // -----------------------------------------------------------------
-    //  Touch-action wrappers
+    //  Touch-action wrappers (called from LVGL event callbacks)
     // -----------------------------------------------------------------
     void requestStart() {
         Serial.println("[UI] START requested");
@@ -182,6 +182,9 @@ private:
     void requestDataPeriodically();
     void updateLed();
     void drawDashboardIfDue();
+
+    void checkBootMacResetHold();    // NEW: 10 s BOOT hold -> MAC reset
+    void resetStoredMac();           // NEW: clear NVS + RAM
 
     void exitDemo();
     void updateDemoData();
