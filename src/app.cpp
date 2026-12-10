@@ -37,7 +37,6 @@ void Application::begin() {
 
     if (!lastMac_.empty()) {
         Serial.printf("[SYSTEM] Last device remembered: %s\n", lastMac_.c_str());
-        Serial.println("[SYSTEM] Tap START on screen to reconnect");
     } else {
         Serial.println("[SYSTEM] No last device. Tap START or DEMO");
     }
@@ -53,7 +52,6 @@ void Application::loop() {
 
     handleButtons(shortPress, longPress);
 
-    // Live scan counter update (throttled to 3 Hz)
     SystemState sCurr;
     portENTER_CRITICAL(&mux_);
     sCurr = state_;
@@ -72,7 +70,13 @@ void Application::loop() {
 
     if (errorPending_ && millis() - errorPendingAt_ >= config::kErrorDisplayMs) {
         errorPending_ = false;
-        display_.showStartScreen();
+        if (errorReturnToCandidates_ && client_.candidateCount() > 0) {
+            errorReturnToCandidates_ = false;
+            setState(SystemState::Selecting);
+        } else {
+            errorReturnToCandidates_ = false;
+            display_.showStartScreen();
+        }
     }
 
     delay(10);
@@ -225,11 +229,15 @@ void Application::drawCandidateList() {
 void Application::connectToSelected() {
     if (selectIndex_ < 0 || selectIndex_ >= client_.candidateCount()) return;
     const char* mac = client_.candidateAt(selectIndex_).mac;
+
     if (attemptConnect(mac)) return;
 
-    display_.showMessage("CONNECT FAILED", mac, "TRY ANOTHER");
-    delay(1000);
-    setState(SystemState::Selecting);
+    // attemptConnect already showed CONNECT FAILED for 1 s.
+    if (client_.candidateCount() > 0) {
+        setState(SystemState::Selecting);
+    } else {
+        setState(SystemState::Idle);
+    }
 }
 
 bool Application::attemptConnect(const char* mac) {
@@ -244,10 +252,18 @@ bool Application::attemptConnect(const char* mac) {
     }
 
     setState(SystemState::Connecting);
-    display_.showMessage("CONNECTING", mac, "CHECKING JBD");
+
+    // Show CONNECTING spinner and FORCE-RENDER it to the panel
+    // BEFORE the blocking connectByMac() call.
+    display_.showConnectingScreen(mac);
+    display_.forceRender();
+    delay(50);
 
     if (!client_.connectByMac(mac)) {
         Serial.printf("[BLE] Connect to %s failed\n", mac);
+        display_.showMessage("CONNECT FAILED", mac, "TRY ANOTHER");
+        display_.forceRender();
+        delay(1000);
         return false;
     }
 
@@ -255,7 +271,6 @@ bool Application::attemptConnect(const char* mac) {
         store_.save(mac);
         lastMac_ = mac;
     }
-
     lastRequestAt_ = millis();
 
     bool haveData;
@@ -263,8 +278,13 @@ bool Application::attemptConnect(const char* mac) {
     haveData = lastData_.valid;
     portEXIT_CRITICAL(&mux_);
 
-    setState(haveData ? SystemState::Data : SystemState::Connected);
-    display_.showMessage("JBD FOUND", "CONNECTED", mac);
+    if (haveData) {
+        setState(SystemState::Data);
+    } else {
+        setState(SystemState::Connected);
+        display_.showWaitingForDataScreen(mac);
+        display_.forceRender();
+    }
     return true;
 }
 
@@ -369,8 +389,11 @@ void Application::abortConnectSession(const char* why) {
     autoConnect_    = false;
     errorPending_   = true;
     errorPendingAt_ = millis();
+    errorReturnToCandidates_ = (client_.candidateCount() > 0);
 
-    display_.showMessage("CONNECTION FAILED", why, "RETURNING TO TITLE");
+    display_.showMessage("CONNECTION FAILED", why,
+                         errorReturnToCandidates_ ? "RETURNING TO SELECT"
+                                                  : "RETURNING TO TITLE");
 }
 
 void Application::checkDataTimeout() {

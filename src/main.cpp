@@ -21,12 +21,12 @@ void setup() {
     delay(500);
     g_app.begin();
 
-    // Wire UI callbacks → Application methods
     g_display.setStartCallback    ([]()      { g_app.requestStart();         });
     g_display.setDemoCallback     ([]()      { g_app.requestDemo();          });
     g_display.setScanCallback     ([]()      { g_app.requestScan();          });
     g_display.setRescanCallback   ([]()      { g_app.requestRescan();        });
     g_display.setCancelCallback   ([]()      { g_app.requestCancel();        });
+    g_display.setSelectCallback   ([](int i) { g_app.requestSelect(i);       });
     g_display.setConnectCallback  ([](int i) { g_app.requestConnect(i);      });
     g_display.setLongPressCallback([]()      { g_app.requestPrimaryAction(); });
 }

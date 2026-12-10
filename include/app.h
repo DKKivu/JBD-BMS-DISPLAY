@@ -27,7 +27,7 @@ public:
     void loop();
 
     // -----------------------------------------------------------------
-    //  Touch-action wrappers (called from LVGL event callbacks)
+    //  Touch-action wrappers
     // -----------------------------------------------------------------
     void requestStart() {
         Serial.println("[UI] START requested");
@@ -48,11 +48,11 @@ public:
         errorPending_  = false;
 
         portENTER_CRITICAL(&mux_);
-        connectDeadlineAt_ = 0;      // disarm any pending deadline
+        connectDeadlineAt_ = 0;
         portEXIT_CRITICAL(&mux_);
 
         setState(SystemState::Data);
-        lastDashboardAt_ = 0;        // force first render
+        lastDashboardAt_ = 0;
         updateDemoData();
     }
 
@@ -65,8 +65,8 @@ public:
 
     void requestRescan() {
         Serial.println("[UI] RESCAN requested");
-        startScan();                 // resets timers, disconnects, restarts BLE scan
-        display_.showScanningUI();   // refresh counter back to 0
+        startScan();
+        display_.showScanningUI();
         lastScanStatusUpdate_ = 0;
     }
 
@@ -80,6 +80,13 @@ public:
             autoConnect_ = false;
             stopScan();
         }
+    }
+
+    void requestSelect(int idx) {
+        if (idx < 0 || idx >= client_.candidateCount()) return;
+        Serial.printf("[UI] select candidate %d\n", idx);
+        selectIndex_ = idx;
+        drawCandidateList();
     }
 
     void requestConnect(int idx) {
@@ -98,9 +105,11 @@ public:
 
         switch (s) {
             case SystemState::Scanning:
-            case SystemState::Selecting:
                 autoConnect_ = false;
                 stopScan();
+                break;
+            case SystemState::Selecting:
+                connectToSelected();
                 break;
             case SystemState::Connecting:
                 client_.disconnect();
@@ -129,13 +138,11 @@ private:
 
     portMUX_TYPE   mux_ = portMUX_INITIALIZER_UNLOCKED;
 
-    // Guarded by mux_
     SystemState    state_             = SystemState::Idle;
     Data           lastData_;
     uint32_t       lastDataAt_        = 0;
-    uint32_t       connectDeadlineAt_ = 0;   // 0 = disarmed
+    uint32_t       connectDeadlineAt_ = 0;
 
-    // Main-thread only
     std::string    lastMac_;
     uint32_t       lastRequestAt_        = 0;
     uint32_t       scanStartedAt_        = 0;
@@ -148,8 +155,8 @@ private:
     int            selectIndex_          = 0;
     bool           autoConnect_          = false;
     bool           errorPending_         = false;
+    bool           errorReturnToCandidates_ = false;
 
-    // Demo mode
     bool           demoMode_      = false;
     uint32_t       demoStartedAt_ = 0;
 

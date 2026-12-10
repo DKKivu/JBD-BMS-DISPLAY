@@ -1,6 +1,7 @@
 #include "lvgl_display.h"
 #include "config.h"
 #include <Preferences.h>
+#include <cstdio>
 #include <cstring>
 
 namespace bms {
@@ -83,24 +84,31 @@ void LVGLDisplay::begin() {
 
     createStartUI();
     createScanningUI();
+    createConnectingUI();
     createDashboardUI();
     createCandidateUI();
     createMessageUI();
 
-    lv_obj_add_event_cb(scr_start,      &LVGLDisplay::event_long_press_cb,
+    lv_obj_add_event_cb(scr_start,       &LVGLDisplay::event_long_press_cb,
                         LV_EVENT_LONG_PRESSED, this);
-    lv_obj_add_event_cb(scr_main,       &LVGLDisplay::event_long_press_cb,
+    lv_obj_add_event_cb(scr_scanning,    &LVGLDisplay::event_long_press_cb,
                         LV_EVENT_LONG_PRESSED, this);
-    lv_obj_add_event_cb(scr_candidates, &LVGLDisplay::event_long_press_cb,
+    lv_obj_add_event_cb(scr_connecting,  &LVGLDisplay::event_long_press_cb,
                         LV_EVENT_LONG_PRESSED, this);
-    lv_obj_add_event_cb(scr_message,    &LVGLDisplay::event_long_press_cb,
+    lv_obj_add_event_cb(scr_main,        &LVGLDisplay::event_long_press_cb,
+                        LV_EVENT_LONG_PRESSED, this);
+    lv_obj_add_event_cb(scr_candidates,  &LVGLDisplay::event_long_press_cb,
+                        LV_EVENT_LONG_PRESSED, this);
+    lv_obj_add_event_cb(list_container,  &LVGLDisplay::event_long_press_cb,
+                        LV_EVENT_LONG_PRESSED, this);
+    lv_obj_add_event_cb(scr_message,     &LVGLDisplay::event_long_press_cb,
                         LV_EVENT_LONG_PRESSED, this);
 
     lv_screen_load(scr_start);
 }
 
 /* ================================================================== */
-/*  Flush / touch / tick                                              */
+/*  Flush / touch / tick / forceRender                                */
 /* ================================================================== */
 uint32_t LVGLDisplay::tick_get_cb() { return millis(); }
 
@@ -124,17 +132,18 @@ void LVGLDisplay::touch_read(lv_indev_t* indev, lv_indev_data_t* data) {
         data->point.x = x;
         data->point.y = y;
         data->state   = LV_INDEV_STATE_PRESSED;
-        static uint32_t lastLog = 0;
-        if (millis() - lastLog > 800) {
-            Serial.printf("[TOUCH] at %u,%u\n", x, y);
-            lastLog = millis();
-        }
     } else {
         data->state   = LV_INDEV_STATE_RELEASED;
     }
 }
 
-void LVGLDisplay::lvglTick() { lv_timer_handler(); }
+void LVGLDisplay::lvglTick() {
+    lv_timer_handler();
+}
+
+void LVGLDisplay::forceRender() {
+    if (disp) lv_refr_now(disp);
+}
 
 /* ================================================================== */
 /*  START screen                                                      */
@@ -243,6 +252,43 @@ void LVGLDisplay::updateScanStatus(int candidateCount) {
 }
 
 /* ================================================================== */
+/*  CONNECTING screen with spinner                                    */
+/* ================================================================== */
+void LVGLDisplay::createConnectingUI() {
+    scr_connecting = lv_obj_create(NULL);
+    lv_obj_set_style_bg_color(scr_connecting, lv_color_hex(0x0A1A2A), 0);
+
+    lbl_connect_title = lv_label_create(scr_connecting);
+    lv_label_set_text(lbl_connect_title, "CONNECTING...");
+    lv_obj_set_style_text_color(lbl_connect_title, lv_color_white(), 0);
+    lv_obj_set_style_text_font(lbl_connect_title, &lv_font_montserrat_28, 0);
+    lv_obj_align(lbl_connect_title, LV_ALIGN_TOP_MID, 0, 30);
+
+    spinner_connect = lv_spinner_create(scr_connecting);
+    lv_obj_set_size(spinner_connect, 90, 90);
+    lv_obj_align(spinner_connect, LV_ALIGN_CENTER, 0, -10);
+    lv_spinner_set_anim_params(spinner_connect, 1000, 60);
+
+    lbl_connect_mac = lv_label_create(scr_connecting);
+    lv_label_set_text(lbl_connect_mac, "");
+    lv_obj_set_style_text_color(lbl_connect_mac, lv_color_hex(0x88AACC), 0);
+    lv_obj_set_style_text_font(lbl_connect_mac, &lv_font_montserrat_14, 0);
+    lv_obj_align(lbl_connect_mac, LV_ALIGN_BOTTOM_MID, 0, -30);
+}
+
+void LVGLDisplay::showConnectingScreen(const char* mac) {
+    if (lbl_connect_title) lv_label_set_text(lbl_connect_title, "CONNECTING...");
+    if (lbl_connect_mac)   lv_label_set_text(lbl_connect_mac, mac ? mac : "");
+    lv_screen_load(scr_connecting);
+}
+
+void LVGLDisplay::showWaitingForDataScreen(const char* mac) {
+    if (lbl_connect_title) lv_label_set_text(lbl_connect_title, "WAITING FOR DATA...");
+    if (lbl_connect_mac)   lv_label_set_text(lbl_connect_mac, mac ? mac : "");
+    lv_screen_load(scr_connecting);
+}
+
+/* ================================================================== */
 /*  Dashboard                                                         */
 /* ================================================================== */
 void LVGLDisplay::createDashboardUI() {
@@ -345,8 +391,15 @@ void LVGLDisplay::createCandidateUI() {
 
     lv_obj_set_scroll_dir(list_container, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(list_container, LV_SCROLLBAR_MODE_ACTIVE);
-    lv_obj_set_scrollable(list_container, true);   // v9 setter (was add_flag SCROLLABLE)
+    lv_obj_set_scrollable(list_container, true);
     lv_obj_set_scroll_snap_y(list_container, LV_SCROLL_SNAP_NONE);
+
+    lv_obj_t* hint = lv_label_create(scr_candidates);
+    lv_label_set_text(hint, "tap=select | hold 2s=connect");
+    lv_obj_set_style_text_color(hint, lv_color_hex(0x666666), 0);
+    lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
+    lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, 8, -8);
+    lv_obj_set_clickable(hint, false);
 }
 
 /* ================================================================== */
@@ -391,13 +444,28 @@ void LVGLDisplay::showMessage(const char* l1, const char* l2, const char* l3) {
 
 void LVGLDisplay::showDashboard(const Data& d) {
     if (!d.valid) return;
-    lv_label_set_text_fmt(lbl_voltage, "%.2f V", d.voltage);
-    lv_label_set_text_fmt(lbl_current, "%.2f A", d.current);
-    lv_label_set_text_fmt(lbl_power,   "%.1f W", d.power);
-    lv_label_set_text_fmt(lbl_temp,    "%.1f °C", d.temperature);
-    lv_label_set_text_fmt(lbl_cycles,  "%d",    d.cycles);
+    char buf[24];
+
+    snprintf(buf, sizeof(buf), "%.2f V", d.voltage);
+    lv_label_set_text(lbl_voltage, buf);
+
+    snprintf(buf, sizeof(buf), "%.2f A", d.current);
+    lv_label_set_text(lbl_current, buf);
+
+    snprintf(buf, sizeof(buf), "%.1f W", d.power);
+    lv_label_set_text(lbl_power, buf);
+
+    snprintf(buf, sizeof(buf), "%.1f °C", d.temperature);
+    lv_label_set_text(lbl_temp, buf);
+
+    snprintf(buf, sizeof(buf), "%d", (int)d.cycles);
+    lv_label_set_text(lbl_cycles, buf);
+
     lv_arc_set_value(arc_soc, d.soc);
-    lv_label_set_text_fmt(lbl_soc_arc, "%d%%", d.soc);
+
+    snprintf(buf, sizeof(buf), "%d%%", (int)d.soc);
+    lv_label_set_text(lbl_soc_arc, buf);
+
     lv_screen_load(scr_main);
 }
 
@@ -413,11 +481,14 @@ void LVGLDisplay::showCandidateList(const CandidateView* items,
         lv_obj_t* btn = lv_button_create(list_container);
         lv_obj_set_width(btn, lv_pct(100));
         lv_obj_set_height(btn, 40);
-        lv_obj_set_scrollable(btn, false);              // v9 setter
+        lv_obj_set_scrollable(btn, false);
 
         lv_obj_set_user_data(btn, (void*)(intptr_t)(i + 1));
+
         lv_obj_add_event_cb(btn, &LVGLDisplay::event_candidate_cb,
                             LV_EVENT_SHORT_CLICKED, this);
+        lv_obj_add_event_cb(btn, &LVGLDisplay::event_candidate_long_cb,
+                            LV_EVENT_LONG_PRESSED, this);
 
         char buf[48];
         snprintf(buf, sizeof(buf), "%s  (%d dBm)",
@@ -427,7 +498,7 @@ void LVGLDisplay::showCandidateList(const CandidateView* items,
         lv_label_set_text(lbl, buf);
         lv_obj_set_style_text_font(lbl, &lv_font_montserrat_14, 0);
         lv_obj_center(lbl);
-        lv_obj_set_clickable(lbl, false);               // v9 setter
+        lv_obj_set_clickable(lbl, false);
 
         if (i == selectedIdx) {
             lv_obj_set_style_bg_color(btn, lv_color_hex(0xFFAA00), 0);
@@ -456,18 +527,24 @@ void LVGLDisplay::event_cancel_cb(lv_event_t* e) {
 
 void LVGLDisplay::event_rescan_cb(lv_event_t* e) {
     LVGLDisplay* self = (LVGLDisplay*)lv_event_get_user_data(e);
-    if (self && self->onRescan_) {
-        Serial.println("[TOUCH] RESCAN tapped");
-        self->onRescan_();
-    }
+    if (self && self->onRescan_) self->onRescan_();
 }
 
 void LVGLDisplay::event_candidate_cb(lv_event_t* e) {
     LVGLDisplay* self = (LVGLDisplay*)lv_event_get_user_data(e);
-    lv_obj_t* target = lv_event_get_target_obj(e);      // v9 API
+    lv_obj_t* target = lv_event_get_target_obj(e);
     if (!target) return;
     int idx = (int)(intptr_t)lv_obj_get_user_data(target) - 1;
-    Serial.printf("[TOUCH] candidate tapped idx=%d\n", idx);
+    Serial.printf("[TOUCH] candidate tap idx=%d (select)\n", idx);
+    if (self && self->onSelect_ && idx >= 0) self->onSelect_(idx);
+}
+
+void LVGLDisplay::event_candidate_long_cb(lv_event_t* e) {
+    LVGLDisplay* self = (LVGLDisplay*)lv_event_get_user_data(e);
+    lv_obj_t* target = lv_event_get_target_obj(e);
+    if (!target) return;
+    int idx = (int)(intptr_t)lv_obj_get_user_data(target) - 1;
+    Serial.printf("[TOUCH] candidate long-press idx=%d (connect)\n", idx);
     if (self && self->onConnect_ && idx >= 0) self->onConnect_(idx);
 }
 

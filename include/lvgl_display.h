@@ -18,17 +18,18 @@ public:
                            int count,
                            int selectedIdx) override;
     void showStartScreen() override;
-
-    // Dedicated scanning screen with RESCAN button
-    void showScanningUI();
-    void updateScanStatus(int candidateCount);
+    void showScanningUI() override;
+    void updateScanStatus(int candidateCount) override;
+    void showConnectingScreen(const char* mac) override;
+    void showWaitingForDataScreen(const char* mac) override;
+    void forceRender() override;
 
     void lvglTick();
 
-    // Touch / gesture callbacks
     void setScanCallback(std::function<void()> cb)       { onScan_ = std::move(cb); }
     void setCancelCallback(std::function<void()> cb)     { onCancel_ = std::move(cb); }
     void setConnectCallback(std::function<void(int)> cb) { onConnect_ = std::move(cb); }
+    void setSelectCallback(std::function<void(int)> cb)  { onSelect_ = std::move(cb); }
     void setLongPressCallback(std::function<void()> cb)  { onLongPress_ = std::move(cb); }
     void setStartCallback(std::function<void()> cb)      { onStart_ = std::move(cb); }
     void setDemoCallback(std::function<void()> cb)       { onDemo_ = std::move(cb); }
@@ -44,11 +45,16 @@ private:
 
     lv_obj_t* scr_start       = nullptr;
     lv_obj_t* scr_scanning    = nullptr;
+    lv_obj_t* scr_connecting  = nullptr;
     lv_obj_t* scr_main        = nullptr;
     lv_obj_t* scr_candidates  = nullptr;
     lv_obj_t* scr_message     = nullptr;
 
     lv_obj_t* lbl_scan_count  = nullptr;
+    lv_obj_t* spinner_connect = nullptr;
+    lv_obj_t* lbl_connect_title = nullptr;
+    lv_obj_t* lbl_connect_mac   = nullptr;
+
     lv_obj_t* arc_soc         = nullptr;
     lv_obj_t* lbl_soc_arc     = nullptr;
     lv_obj_t* lbl_voltage     = nullptr;
@@ -64,6 +70,7 @@ private:
     std::function<void()>    onScan_;
     std::function<void()>    onCancel_;
     std::function<void(int)> onConnect_;
+    std::function<void(int)> onSelect_;
     std::function<void()>    onLongPress_;
     std::function<void()>    onStart_;
     std::function<void()>    onDemo_;
@@ -78,17 +85,19 @@ private:
 
     void createStartUI();
     void createScanningUI();
+    void createConnectingUI();
     void createDashboardUI();
     void createCandidateUI();
     void createMessageUI();
 
     static void event_scan_cb(lv_event_t* e);
     static void event_cancel_cb(lv_event_t* e);
+    static void event_rescan_cb(lv_event_t* e);
     static void event_candidate_cb(lv_event_t* e);
+    static void event_candidate_long_cb(lv_event_t* e);
     static void event_long_press_cb(lv_event_t* e);
     static void event_start_cb(lv_event_t* e);
     static void event_demo_cb(lv_event_t* e);
-    static void event_rescan_cb(lv_event_t* e);
 };
 
 } // namespace bms
