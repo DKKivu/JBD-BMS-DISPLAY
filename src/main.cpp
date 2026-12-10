@@ -1,24 +1,21 @@
-#include <Arduino.h>
-
+// src/main.cpp
 #include "config.h"
 #include "button.h"
-#include "ssd1306_display.h"
+#include "lvgl_display.h"   // <-- Changed from ssd1306_display.h
 #include "nimble_bms_client.h"
 #include "last_mac_store.h"
 #include "app.h"
 
-static bms::SSD1306Display         g_display;
-static bms::NimbleBmsClient        g_client;
+static bms::LVGLDisplay g_display;   // <-- Changed
+static bms::NimbleBmsClient g_client;
 static bms::PreferencesLastMacStore g_store;
-static bms::Button                 g_mainButton(config::kButtonMain,
-                                                config::kButtonDebounceMs,
-                                                config::kLongPressMs);
-static bms::Button                 g_bootButton(config::kButtonBoot,
-                                                config::kButtonDebounceMs,
-                                                config::kLongPressMs);
+static bms::Button g_bootButton(config::kButtonBoot,
+                                config::kButtonDebounceMs,
+                                config::kLongPressMs);
 
 static bms::Application g_app(g_client, g_display, g_store,
-                              g_mainButton, g_bootButton, config::kLedPin);
+                              g_bootButton, g_bootButton,
+                              config::kLedPin);
 
 void setup() {
     Serial.begin(115200);
@@ -28,4 +25,5 @@ void setup() {
 
 void loop() {
     g_app.loop();
+    g_display.lvglTick(); // <-- Add this line to let LVGL process UI events
 }
