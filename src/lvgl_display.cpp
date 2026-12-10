@@ -357,7 +357,7 @@ void LVGLDisplay::createDashboardUI() {
 }
 
 /* ================================================================== */
-/*  Candidate list                                                    */
+/*  Candidate list  (now with RESCAN)                                 */
 /* ================================================================== */
 void LVGLDisplay::createCandidateUI() {
     scr_candidates = lv_obj_create(NULL);
@@ -370,15 +370,19 @@ void LVGLDisplay::createCandidateUI() {
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
 
-    lv_obj_t* btn_cancel = lv_button_create(scr_candidates);
-    lv_obj_set_size(btn_cancel, 90, 32);
-    lv_obj_align(btn_cancel, LV_ALIGN_BOTTOM_RIGHT, -8, -6);
-    lv_obj_set_style_bg_color(btn_cancel, lv_color_hex(0xCC2222), 0);
-    lv_obj_add_event_cb(btn_cancel, &LVGLDisplay::event_cancel_cb,
+    // -------- RESCAN button (left bottom) --------
+    lv_obj_t* btn_rescan = lv_button_create(scr_candidates);
+    lv_obj_set_size(btn_rescan, 90, 32);
+    lv_obj_align(btn_rescan, LV_ALIGN_BOTTOM_LEFT, 8, -6);
+    lv_obj_set_style_bg_color(btn_rescan, lv_color_hex(0x22AA22), 0);
+    lv_obj_add_event_cb(btn_rescan, &LVGLDisplay::event_rescan_cb,
                         LV_EVENT_CLICKED, this);
-    lv_obj_t* lbl_c = lv_label_create(btn_cancel);
-    lv_label_set_text(lbl_c, "CANCEL");
-    lv_obj_center(lbl_c);
+    lv_obj_t* lbl_r = lv_label_create(btn_rescan);
+    lv_label_set_text(lbl_r, "RESCAN");
+    lv_obj_center(lbl_r);
+
+    // -------- CANCEL button (right bottom) --------
+    
 
     list_container = lv_obj_create(scr_candidates);
     lv_obj_set_size(list_container, 304, 170);
@@ -400,6 +404,16 @@ void LVGLDisplay::createCandidateUI() {
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
     lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, 8, -8);
     lv_obj_set_clickable(hint, false);
+
+    lv_obj_t* btn_cancel = lv_button_create(scr_candidates);
+    lv_obj_set_size(btn_cancel, 90, 32);
+    lv_obj_align(btn_cancel, LV_ALIGN_BOTTOM_RIGHT, -8, -6);
+    lv_obj_set_style_bg_color(btn_cancel, lv_color_hex(0xCC2222), 0);
+    lv_obj_add_event_cb(btn_cancel, &LVGLDisplay::event_cancel_cb,
+                        LV_EVENT_CLICKED, this);
+    lv_obj_t* lbl_c = lv_label_create(btn_cancel);
+    lv_label_set_text(lbl_c, "CANCEL");
+    lv_obj_center(lbl_c);
 }
 
 /* ================================================================== */
