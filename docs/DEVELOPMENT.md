@@ -86,7 +86,9 @@ machine-specific environment files.
 - `FrameParser` assembles fragmented BLE notifications, validates JBD basic
   frames, and produces `Data` values.
 - `LVGLDisplay` owns touch input, calibration, LVGL screens, dashboard
-  rendering, and UI callbacks.
+  rendering, and UI callbacks. Its dashboard combines an SOC arc with a 3 x 3
+  telemetry grid for voltage, current, power, temperature, cycles, cells,
+  remaining capacity, nominal capacity, and NTC count.
 - `PreferencesLastMacStore` persists the successfully connected BMS address.
 - `Button` handles active-low debounce and short/long press detection.
 - Interfaces in [include](../include) separate these responsibilities and
@@ -162,8 +164,9 @@ Before submitting firmware changes:
 4. Tap START and verify discovery status, RESCAN, and CANCEL.
 5. Select and connect to a real JBD device.
 6. Confirm service/characteristic validation and the first valid data frame.
-7. Confirm SOC, voltage, current, power, temperature, and cycle values are
-   plausible and agree with the BMS vendor application.
+7. Confirm SOC, voltage, current, power, temperature, cycle, cell, NTC,
+   remaining-capacity, and nominal-capacity values are plausible and agree
+   with the BMS vendor application.
 8. Reboot and verify touch calibration persists.
 9. Verify the last connected device is prioritized during a later scan.
 10. Test changing to another BMS and saving its MAC after success.

@@ -13,7 +13,8 @@ shows live battery telemetry on the CYD's ST7789 color display.
 - Manual candidate selection and connection
 - Last successfully connected BMS address stored in NVS
 - Ten-second BOOT-button hold to clear the saved BMS address and restart pairing
-- SOC arc plus voltage, current, power, temperature, and cycle count
+- SOC arc plus voltage, current, power, temperature, cycle count, remaining and
+  nominal capacity, cell count, and NTC count
 - Connection-loss and data-timeout retries
 - Status LED and serial diagnostics
 - Simulated dashboard data through the built-in demo mode
@@ -124,9 +125,12 @@ The live display contains:
 - Absolute power
 - Temperature
 - Cycle count
+- Cell count
+- Remaining capacity
+- Nominal capacity
+- NTC count
 
-The parser also receives remaining and nominal capacity, cell count, and NTC
-count, but the current dashboard does not render those fields.
+The detailed values are displayed in a compact 3 x 3 grid next to the SOC arc.
 
 ## Troubleshooting
 

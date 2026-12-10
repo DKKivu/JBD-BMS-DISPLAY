@@ -117,12 +117,18 @@ The current dashboard displays:
 - Absolute power
 - Temperature
 - Cycle count
+- Cell count
+- Remaining capacity in amp-hours
+- Nominal capacity in amp-hours
+- NTC count
 
-The application parses remaining capacity, nominal capacity, cell count, and
-NTC count, but those values are not currently shown by the LVGL dashboard.
+The dashboard uses a 3 x 3 grid beside the SOC arc. Its rows show
+voltage/current/power, temperature/cycles/cells, and
+remaining/nominal-capacity/NTC count.
 
 Demo mode uses generated values to exercise the same dashboard without a BLE
-connection. Demo values are not battery telemetry.
+connection. It provides simulated voltage, current, power, temperature, SOC,
+cycles, capacity, and sensor/count fields. Demo values are not battery telemetry.
 
 ## Changing the BMS
 
