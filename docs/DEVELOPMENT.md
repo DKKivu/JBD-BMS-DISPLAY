@@ -1,83 +1,178 @@
 # Development guide
 
+## Tooling
+
+This is a PlatformIO Arduino firmware project for an ESP32 CYD board. The
+active environment is `cyd` and the board type is `esp32dev`.
+
+Dependencies are pinned through caret versions in
+[platformio.ini](../platformio.ini):
+
+- TFT_eSPI
+- LVGL 9
+- NimBLE-Arduino
+- ArduinoJson
+
+The active build uses `src/lvgl_display.cpp` and excludes the legacy
+`src/ssd1306_display.cpp`.
+
 ## Build
 
-The project uses the `esp32-c3-devkitm-1` PlatformIO environment:
+From the repository root:
 
 ```sh
-pio run -e esp32-c3-devkitm-1
+pio run -e cyd
 ```
 
-Dependencies, framework versions, upload rate, USB CDC flags, and compiler
-settings are defined in [platformio.ini](../platformio.ini).
+The environment is configured with a 3 MiB factory application partition from
+[partitions.csv](../partitions.csv).
 
 ## Upload and monitor
 
 ```sh
-pio run -e esp32-c3-devkitm-1 -t upload
-pio device monitor -e esp32-c3-devkitm-1
+pio run -e cyd -t upload
+pio device monitor -e cyd
 ```
 
-The serial monitor uses 115200 baud. USB CDC starts during boot, so the serial
-connection may briefly disconnect while the board resets.
+The serial monitor uses 115200 baud.
 
-## Configuration
+## Display and touch configuration
+
+TFT_eSPI is configured entirely through `build_flags` in
+[platformio.ini](../platformio.ini):
+
+- ST7789 driver
+- 240 x 320 panel orientation before the runtime landscape rotation
+- CYD SPI, control, backlight, and touch pins
+- 40 MHz SPI
+- Required GLCD/fonts
+- Repository `include/` path
+
+LVGL 9 options live in [include/lv_conf.h](../include/lv_conf.h), including
+RGB565 color, 40 KiB LVGL memory, a 33 ms refresh period, enabled fonts, and the
+widgets/layouts used by the UI.
+
+Runtime display and touch calibration defaults live in
+[include/config.h](../include/config.h). Calibration is persisted in NVS and
+can be forced with `kTouchForceCalibrate` during development.
+
+## Application configuration
 
 Edit [include/config.h](../include/config.h) for:
 
-- OLED GPIOs and I2C address
-- Button and LED GPIOs
-- JBD service/characteristic UUIDs
+- CYD button and LED GPIOs
+- Logical display dimensions
+- JBD service and characteristic UUIDs
 - Default BMS MAC address
-- Scan, connect, polling, data timeout, retry, and debounce timings
+- Basic-information request bytes
+- Scan, connect, polling, timeout, retry, refresh, and debounce timings
 - Maximum number of candidates
 - Fallback battery capacity
+- Touch calibration/NVS settings
+- Connection deadline and temporary error-display duration
 
-Keep per-board or per-device values in a reviewed configuration change rather
-than committing local credentials or secrets.
-
-## Frame tracing
-
-For temporary raw BMS frame diagnostics, enable the commented tracing flag in
-[platformio.ini](../platformio.ini):
-
-```ini
-build_flags = ${env.build_flags} -DDEBUG_BMS_BYTES
-```
-
-When the build flags line is duplicated, use one complete `build_flags`
-definition so the existing USB and debug flags are preserved. Rebuild after
-changing it and disable byte tracing for normal use.
+Keep per-device MAC addresses and local credentials or secrets in a reviewed
+configuration change. Do not commit local credentials, private keys, or
+machine-specific environment files.
 
 ## Code organization
 
-- `Application` owns state transitions, button behavior, reconnects, periodic
-  requests, and dashboard scheduling.
-- `NimbleBmsClient` owns discovery, candidate handling, BLE connection, GATT
-  writes, and notification delivery.
-- `FrameParser` assembles fragmented BLE notifications and validates complete
-  JBD frames.
-- `SSD1306Display` renders messages, candidates, and battery telemetry.
-- `PreferencesLastMacStore` persists the selected BMS address in NVS.
-- Interfaces in [include](../include) isolate these responsibilities for future
-  tests or alternate hardware.
+- `Application` owns state transitions, physical-button behavior, touch action
+  requests, reconnects, polling, demo mode, and dashboard scheduling.
+- `NimbleBmsClient` owns BLE discovery, candidate ordering, connection
+  validation, GATT writes, and notification delivery.
+- `FrameParser` assembles fragmented BLE notifications, validates JBD basic
+  frames, and produces `Data` values.
+- `LVGLDisplay` owns touch input, calibration, LVGL screens, dashboard
+  rendering, and UI callbacks.
+- `PreferencesLastMacStore` persists the successfully connected BMS address.
+- `Button` handles active-low debounce and short/long press detection.
+- Interfaces in [include](../include) separate these responsibilities and
+  support alternate hardware or future tests.
+
+`main.cpp` creates the concrete components, registers LVGL callbacks into the
+application, and drives both the application loop and LVGL handler.
+
+## UI action wiring
+
+The display emits callbacks for:
+
+- START
+- DEMO
+- SCAN
+- RESCAN
+- CANCEL
+- Candidate selection and connection
+- Global two-second touch long press
+
+UI callbacks map to `Application::request...` methods rather than rendering
+directly. The current screens are:
+
+- Start
+- Scanning
+- Connecting/waiting for data
+- Candidate selection
+- Dashboard
+- Temporary status/error message
+
+When adding an action, update the display interface, concrete LVGL callback,
+`main.cpp` wiring, and application state handler together.
+
+## BLE and frame behavior
+
+Discovery is not filtered by service UUID before candidates are displayed.
+Validation happens when a candidate is selected: the client connects using both
+public and random address types as needed and requires service `FF00`, notify
+characteristic `FF01`, and writable characteristic `FF02`.
+
+Notifications are assembled across fragmented BLE packets. The parser accepts
+complete JBD response command `0x03` frames, checks the status byte and
+16-bit checksum, rejects implausible voltage/SOC values, and emits parsed
+telemetry outside the critical section.
+
+For temporary raw parser tracing, add `-DDEBUG_BMS_BYTES` to the existing
+single `build_flags` entry in [platformio.ini](../platformio.ini), rebuild, and
+remove the flag when diagnostics are complete. Preserve the existing display
+and LVGL flags.
+
+## Persistence
+
+Two NVS areas are used:
+
+- Namespace `jbd`, key `lastMac`: last successfully connected BMS address
+- Namespace `touch`, key `cal`: five-value TFT_eSPI touch calibration data
+
+Normal reboot and upload operations do not clear NVS.
 
 ## Verification checklist
 
-Before merging firmware changes:
+Before submitting firmware changes:
 
-1. Run `pio run -e esp32-c3-devkitm-1`.
-2. Verify first boot with no saved device and a manual scan.
-3. Select and connect to a JBD device.
-4. Confirm dashboard values agree with the BMS vendor application.
-5. Confirm a reconnect occurs after reset.
-6. Test scan cancellation and selection cycling.
-7. Disconnect the BMS radio and confirm retry/connection-loss handling.
-8. Confirm the OLED and serial messages remain readable.
+1. Run `pio run -e cyd`.
+2. Verify first boot without saved data, including touch calibration.
+3. Confirm the START screen, DEMO flow, and DEMO exit behavior.
+4. Tap START and verify discovery status, RESCAN, and CANCEL.
+5. Select and connect to a real JBD device.
+6. Confirm service/characteristic validation and the first valid data frame.
+7. Confirm SOC, voltage, current, power, temperature, and cycle values are
+   plausible and agree with the BMS vendor application.
+8. Reboot and verify touch calibration persists.
+9. Verify the last connected device is prioritized during a later scan.
+10. Test changing to another BMS and saving its MAC after success.
+11. Disconnect the BMS radio and verify retry, timeout, and error return paths.
+12. Confirm the status LED and 115200-baud serial diagnostics remain useful.
+
+## Automated tests
+
+The [test](../test) directory is currently a placeholder and no automated test
+suite is configured. Add focused PlatformIO tests when behavior can be isolated
+from hardware. BLE, touch, and display changes also require the hardware
+verification checklist above.
 
 ## Generated files
 
 Do not commit `.pio`, downloaded dependency copies, build firmware, compilation
-databases, or machine-specific VS Code settings. See [.gitignore](../.gitignore).
-Keep [.vscode/extensions.json](../.vscode/extensions.json) if it contains
-shareable extension recommendations.
+databases, logs, credentials, local environment files, or machine-specific
+VS Code settings. See [.gitignore](../.gitignore).
+
+Share only editor recommendations that are intentionally portable.

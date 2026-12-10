@@ -4,80 +4,154 @@
 
 At startup the firmware:
 
-1. Initializes the serial port, status LED, buttons, OLED, and BLE stack.
-2. Loads the last connected MAC address from non-volatile storage (NVS).
-3. Starts a scan and automatically selects that address when it is found, or
-   displays the ready prompt when no saved address exists.
+1. Initializes the serial port, status LED, CYD button, touch display, LVGL,
+   and BLE stack.
+2. Loads saved touch calibration and the last connected BMS MAC address from
+   non-volatile storage (NVS).
+3. Shows the start screen with START and DEMO actions.
 
-## Controls
+On a device without saved touch calibration, the display first asks you to
+touch several crosshairs. Complete each prompt; the calibration is persisted
+for later boots.
 
-Both the main button on GPIO4 and the ESP32-C3 BOOT button on GPIO9 use the
-same behavior.
+Startup does not begin a BLE scan automatically. The saved MAC is used to mark
+and prioritize the matching candidate during a scan initiated by the user.
+
+## Touch controls
+
+The primary workflow uses the resistive touchscreen:
+
+### Start screen
+
+- Tap **START** to scan for BLE devices.
+- Tap **DEMO** to display simulated telemetry without connecting to a BMS.
+
+### Scanning screen
+
+- **CANCEL** stops the scan and returns to the start screen.
+- **RESCAN** stops and restarts discovery.
+- Candidate discovery continues until the application enters selection after
+  its settle period, or for up to the 20-second no-device scan timeout.
+
+### Candidate list
+
+- Tap a candidate to select it; the selected row becomes orange.
+- Hold a candidate for two seconds to connect to that candidate.
+- **RESCAN** starts a new discovery cycle.
+- **CANCEL** returns to the start screen.
+
+The list is scrollable when the number of candidates exceeds the available
+screen space.
+
+### Dashboard
+
+- Tap **SCAN** to disconnect and search for another BMS.
+- Hold the screen for two seconds to start a new scan.
+
+### Demo mode
+
+- Hold the screen for two seconds to leave demo mode and return to the start
+  screen.
+
+## BOOT button controls
+
+The CYD BOOT button is GPIO0 and is active-low. A stable two-second press is a
+long press.
 
 | State | Short press | Long press |
 |---|---|---|
-| Idle/disconnected | Scan for BMS devices | No separate action |
-| Scanning | Cancel scan | No separate action |
-| Selecting | Move to the next candidate | Connect to selected candidate |
-| Connected/data | Start a new scan | No separate action |
-| Retrying | Stop retries and return to disconnected state | No separate action |
+| Idle/disconnected | Start a scan | No separate action |
+| Scanning | Stop the scan | No separate action in the button state handler; a touch hold cancels |
+| Selecting | Move to the next candidate | Connect to the selected candidate |
+| Connected/data | Start a new scan | No separate action in the button state handler; a touch hold starts a scan |
+| Retrying | Stop retries and return to idle | No separate action |
 
-Buttons are active-low. A stable press of 2 seconds is treated as a long press.
+Touch and button actions are complementary; the global two-second touch hold
+is implemented separately from the physical-button state handler.
 
 ## Candidate list
 
-Candidates are sorted by:
+The scanner accepts up to 12 discovered BLE addresses. After the scan settles,
+it orders candidates by:
 
-1. Last connected device
+1. Last successfully connected device
 2. Configured default device
-3. Other devices by RSSI
+3. RSSI, strongest signal first
 
-The list shows at most 12 discovered devices. In the display, `>` identifies
-the selection, `*` marks the saved last device, and `+` marks the default MAC
-configured in [include/config.h](../include/config.h).
+The list currently displays each MAC address and RSSI. Saved/default status is
+used for ordering but is not rendered as a separate marker.
 
-The scanner records BLE MAC addresses. It validates a candidate as JBD only when
-connection succeeds and the expected characteristics are present.
+A scanned address is not considered a validated JBD device until connection
+succeeds and the expected service and characteristics are present:
+
+- Service: `FF00`
+- Notify characteristic: `FF01`
+- Write characteristic: `FF02`
+
+The BLE connection tests both public and random MAC address types.
 
 ## Dashboard
 
-The live dashboard displays:
+The current dashboard displays:
 
-- Charging mode (`CHRG`), discharging mode (`DCHG`), or `IDLE`
-- State of charge
+- State of charge in a circular arc and percentage label
 - Total voltage
-- Current (signed)
-- Power
+- Signed current
+- Absolute power
 - Temperature
-- Remaining and nominal capacity
 - Cycle count
-- Cell and NTC counts
 
-The serial output provides state transitions, scan results, retry attempts,
-parser errors, and BLE diagnostics at 115200 baud.
+The application parses remaining capacity, nominal capacity, cell count, and
+NTC count, but those values are not currently shown by the LVGL dashboard.
+
+Demo mode uses generated values to exercise the same dashboard without a BLE
+connection. Demo values are not battery telemetry.
 
 ## Changing the BMS
 
-To select a different JBD device:
-
-1. Short-press a button while connected to start a new scan.
+1. Tap SCAN on the dashboard.
 2. Wait for the candidate list.
-3. Short-press to move the selection.
-4. Long-press to connect.
+3. Tap a row to select it, or tap and hold it to connect immediately.
+4. If the connection succeeds, its MAC address replaces the saved address in
+   NVS.
 
-A successful connection replaces the saved last device in NVS. Failed attempts
-do not erase the previous saved address.
+A failed attempt does not erase the previous saved address.
 
-## Clearing the saved device
+## Reconnection and failures
 
-There is no on-screen clear command in the current firmware. To clear it in a
-development build, invoke
-`PreferencesLastMacStore::clear()` during startup, upload once, then remove the
-call. A normal power cycle does not clear NVS.
+The application polls the connected BMS every three seconds. It enters retry
+mode when:
+
+- The BLE link is lost, or
+- No valid data is received for 15 seconds.
+
+Retry mode attempts the saved device up to 10 times, waiting three seconds
+between attempts. A 30-second connection-session deadline aborts stalled
+connecting, connected-without-data, and retry sequences. Error screens are
+shown briefly before the application returns to the candidate list or title
+screen.
+
+## Clearing saved data
+
+There is no on-screen clear command.
+
+- The last BMS MAC is stored by `PreferencesLastMacStore` in NVS namespace
+  `jbd`, key `lastMac`.
+- Touch calibration is stored in NVS namespace `touch`, key `cal`.
+
+For development, values can be cleared temporarily in source and then restored
+before committing, or `config::kTouchForceCalibrate` can force a new touch
+calibration. A normal reboot or power cycle does not clear NVS.
+
+## Serial diagnostics
+
+Serial output is available at 115200 baud and reports state transitions, scan
+results, connection attempts, retry attempts, touch actions, parser errors, and
+BLE diagnostics.
 
 ## Limits and safety
 
-The monitor is read-only and periodically sends the JBD basic-information
-request command. It does not configure or balance the battery. A BLE packet or
-displayed value must not be treated as a replacement for the BMS's protection
-functions or physical battery safety measures.
+The monitor sends the JBD basic-information request and does not configure,
+balance, or otherwise modify the battery. Treat the firmware, BLE packet, and
+displayed values as diagnostic aids only. They are not a replacement for the
+BMS's protection functions or safe battery-system design and maintenance.

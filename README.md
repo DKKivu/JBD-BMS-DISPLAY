@@ -1,113 +1,162 @@
 # JBD BMS Monitor
 
-Firmware for an **ESP32-C3** and **SSD1306 128x64 I2C OLED** that discovers a
-Bluetooth Low Energy (BLE) JBD battery-management system, connects to it, and
-shows live battery telemetry.
+Firmware for an ESP32 **Cheap Yellow Display (CYD)** that discovers a JBD
+battery-management system over Bluetooth Low Energy (BLE), connects to it, and
+shows live battery telemetry on the CYD's ST7789 color display.
 
 ## Features
 
+- Touch-first LVGL interface with START, DEMO, SCAN, RESCAN, and CANCEL actions
+- Resistive-touch calibration stored in non-volatile storage (NVS)
 - BLE discovery using NimBLE
-- Candidate ordering, selection, and manual connection
-- Automatic reconnection to the last BMS stored in ESP32 NVS
-- Voltage, current, power, temperature, SOC, capacity, cycles, cell count, and
-  NTC count
-- Configurable scan time, request interval, timeout, and retry behavior
-- Built-in status LED and serial diagnostics
-- PlatformIO build for `esp32-c3-devkitm-1`
+- Candidate ordering by saved device, configured default MAC, and signal strength
+- Manual candidate selection and connection
+- Last successfully connected BMS address stored in NVS
+- SOC arc plus voltage, current, power, temperature, and cycle count
+- Connection-loss and data-timeout retries
+- Status LED and serial diagnostics
+- Simulated dashboard data through the built-in demo mode
+
+The monitor remembers the last BMS address for candidate ordering, but the
+current firmware does not scan automatically during boot. Use START to begin
+discovery.
 
 ## Hardware
 
-| Component | ESP32-C3 GPIO | Notes |
-|---|---:|---|
-| OLED SDA | 6 | I2C address `0x3C` |
-| OLED SCL | 7 | 400 kHz |
-| Main button | 4 | Active-low, internal pull-up |
-| BOOT button | 9 | Active-low, internal pull-up |
-| Status LED | 8 | On for idle/fallback states; off while receiving data |
+The active PlatformIO target is a CYD-compatible `esp32dev` board with:
 
-Use a **3.3 V compatible** SSD1306 display and wire both buttons between the
-listed GPIO and GND. Connect a common ground between the display and ESP32-C3.
+- 320 x 240 landscape LVGL display
+- ST7789 controller
+- TFT_eSPI display driver
+- Resistive touch input
+- BOOT button on GPIO0
+- Active-low red status LED on GPIO4
 
-Pins, BLE UUIDs, timings, default MAC address, and capacity defaults are kept in
+The display and touch GPIO assignments are defined as build flags in
+[platformio.ini](platformio.ini). Application timing, BLE UUIDs, the default
+MAC address, capacity fallback, and button/LED settings are in
 [include/config.h](include/config.h).
+
+The legacy SSD1306 backend remains in the repository for reference, but the
+active build excludes `src/ssd1306_display.cpp`.
 
 ## Requirements
 
-- ESP32-C3 DevKit M-1 or a compatible ESP32-C3 board
-- SSD1306 128x64 I2C OLED
-- One JBD BMS with BLE using service `FF00`
-- [PlatformIO](https://platformio.org/) CLI or the PlatformIO IDE extension
-- USB data cable
+- A CYD-compatible ESP32 board
+- One JBD BMS exposing BLE service `FF00`
+- PlatformIO CLI or the PlatformIO IDE extension
+- A USB data cable
+- A 32-bit ESP32 Arduino environment configured by PlatformIO
 
-Libraries are declared in [platformio.ini](platformio.ini) and are installed by
-PlatformIO on the first build.
+Libraries and versions are declared in [platformio.ini](platformio.ini) and are
+installed by PlatformIO on the first build.
 
 ## Quick start
 
-1. Connect the OLED and optional main button using the wiring table above.
-2. Power on the JBD BMS and make sure no other application is connected to it.
-3. From the project directory, build the firmware:
+1. Power on the JBD BMS and ensure no other application is connected to it.
+2. From the repository directory, build the firmware:
 
    ```sh
-   pio run -e esp32-c3-devkitm-1
+   pio run -e cyd
    ```
 
-4. Connect the ESP32-C3 by USB and upload:
+3. Connect the CYD over USB and upload:
 
    ```sh
-   pio run -e esp32-c3-devkitm-1 -t upload
+   pio run -e cyd -t upload
    ```
 
-5. Open the serial monitor:
+4. Open the serial monitor:
 
    ```sh
-   pio device monitor -e esp32-c3-devkitm-1
+   pio device monitor -e cyd
    ```
 
-On first boot, press GPIO4 or BOOT briefly to scan. After a device is selected,
-the monitor remembers its MAC address and attempts to reconnect automatically on
-later boots.
+The monitor runs at 115200 baud. On the first boot, follow the on-screen
+crosshair prompts to calibrate touch input. Calibration is saved in NVS.
 
-See [docs/USAGE.md](docs/USAGE.md) for operating instructions and
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for development and diagnostics.
+5. Tap START to scan for BLE devices.
+6. After discovery settles, tap a candidate to select it or hold it for two
+   seconds to connect.
+7. If connection succeeds, wait for the live dashboard.
 
 ## Basic operation
 
-- **Idle/disconnected:** short press either button to start a scan.
-- **Scanning:** short press to cancel. The scan becomes a candidate list after
-  discovery settles; it ends after 20 seconds if no device is found.
-- **Candidate list:** short press cycles through devices. Long press (2 seconds)
-  connects to the selected device.
-- **Connected/data:** short press starts a fresh scan.
-- In the candidate list, `*` marks the last connected device and `+` marks the
-  configured default MAC address.
+- **Start screen:** START scans BLE; DEMO shows simulated telemetry.
+- **Scanning:** CANCEL returns to the start screen; RESCAN restarts discovery.
+- **Candidate list:** tap a row to select it and hold a row for two seconds to
+  connect. The selected row is highlighted orange.
+- **Dashboard:** tap SCAN to search for another device.
+- **Global touch gesture:** hold the screen for two seconds for the action
+  associated with the current state, such as cancel, connect, scan, or leave
+  demo mode.
+- **CYD BOOT button:** also provides short-press and two-second long-press
+  actions as described in [docs/USAGE.md](docs/USAGE.md).
 
-The firmware requests basic BMS data every 3 seconds. If data stops for 15
-seconds or the connection is lost, it retries the saved device up to 10 times.
+The firmware requests JBD basic-information data every three seconds. If data
+stops for 15 seconds or the BLE link is lost, it retries the saved device up to
+10 times with a three-second delay between attempts. Each connection session
+also has a 30-second deadline.
+
+## Candidate identification
+
+Discovery records up to 12 BLE addresses and validates a candidate as a JBD
+device only after connection, when service `FF00`, notify characteristic
+`FF01`, and writable characteristic `FF02` are available. Candidates are
+ordered by:
+
+1. Last successfully connected device
+2. Configured default MAC address
+3. Strongest RSSI
+
+The selected address is saved only after a successful JBD connection.
+
+## Dashboard data
+
+The live display contains:
+
+- State of charge
+- Total pack voltage
+- Signed current
+- Absolute power
+- Temperature
+- Cycle count
+
+The parser also receives remaining and nominal capacity, cell count, and NTC
+count, but the current dashboard does not render those fields.
 
 ## Troubleshooting
 
-- If the OLED stays blank, verify SDA/SCL, 3.3 V power, common ground, and I2C
-  address `0x3C`.
-- If no BMS is found, move it closer, enable its BLE radio, and ensure its mobile
-  app or another central is disconnected.
-- Confirm candidates expose service `FF00` with notify characteristic `FF01` and
-  writable characteristic `FF02`.
-- If upload fails, hold BOOT while resetting the board, then retry upload.
-- To update the preferred BMS, scan, choose another candidate, and long-press.
-  The selected MAC is saved in NVS only after a successful JBD connection.
+- If the display is blank, verify USB power, ST7789 wiring/pins, backlight
+  GPIO27, and the active `cyd` PlatformIO environment.
+- If touch is inaccurate, recalibration can be forced temporarily by setting
+  `config::kTouchForceCalibrate` in `include/config.h`, uploading once, and
+  restoring it to `false`.
+- If no BMS appears, move the devices closer, enable the BMS BLE radio, and
+  ensure its mobile app or another central is disconnected.
+- A generic BLE device can appear in the scan list and still fail JBD
+  validation after connection.
+- If upload fails, hold the CYD BOOT button while resetting the board, then
+  retry.
+- To select a different BMS, tap SCAN on the dashboard, choose another
+  candidate, and hold it for two seconds.
 
 ## Project layout
 
 ```text
-include/  Public interfaces, shared data types, and configuration
-src/      Application, BLE, parser, display, button, and storage code
-docs/     Hardware, usage, and development documentation
-test/     PlatformIO test location
+include/  Public interfaces, shared data types, configuration, and LVGL config
+src/      Application state, BLE, parser, display, button, and storage code
+docs/     Usage and development documentation
+test/     PlatformIO test location (currently a placeholder)
 ```
 
-## Disclaimer
+See [docs/USAGE.md](docs/USAGE.md) for operating instructions and
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for build, configuration, and
+verification guidance.
 
-This firmware reads telemetry but does not modify BMS protection limits or
-settings. Battery systems can be hazardous; use appropriate electrical safety
-practices and verify readings against the BMS manufacturer's tools.
+## Safety
+
+This firmware only reads telemetry and sends the JBD basic-information request.
+It does not modify BMS protection limits or settings. Battery systems can be
+hazardous: do not treat displayed values as a replacement for the BMS's
+protection functions or physical battery safety measures.
