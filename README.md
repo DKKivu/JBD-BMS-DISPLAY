@@ -160,6 +160,10 @@ See [docs/USAGE.md](docs/USAGE.md) for operating instructions and
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for build, configuration, and
 verification guidance.
 
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
 ## Safety
 
 This firmware only reads telemetry and sends the JBD basic-information request.
