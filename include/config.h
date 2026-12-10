@@ -8,9 +8,9 @@ inline constexpr uint8_t kOledSda    = 6;
 inline constexpr uint8_t kOledScl    = 7;
 inline constexpr uint8_t kOledAddr   = 0x3C;
 inline constexpr int8_t  kOledReset  = -1;
-inline constexpr uint8_t kButtonMain = 4;
-inline constexpr uint8_t kButtonBoot = 9;
-inline constexpr uint8_t kLedPin     = 8;
+inline constexpr uint8_t kButtonMain = 0;
+inline constexpr uint8_t kButtonBoot = 0;
+inline constexpr uint8_t kLedPin     = 4;
 
 inline constexpr int kScreenWidth  = 128;
 inline constexpr int kScreenHeight = 64;

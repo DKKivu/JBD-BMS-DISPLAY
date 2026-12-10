@@ -11,16 +11,25 @@ LVGLDisplay::LVGLDisplay() {}
 /* ------------------------------------------------------------------ */
 void LVGLDisplay::begin() {
     lv_init();
-    lv_tick_set_cb(&LVGLDisplay::tick_get_cb);   // v9 tick source
+    lv_tick_set_cb(&LVGLDisplay::tick_get_cb);
 
     tft.init();
-    tft.setRotation(1);                // Landscape 320×240
+    tft.setRotation(1);                     // Landscape 320×240
+
+    // --- Manual backlight drive (safety net) ---
+    // Belt-and-braces: TFT_eSPI normally drives TFT_BL during init(), but
+    // on some CYD batches the internal handling does not engage for the
+    // ST7789 variant. Driving the pin explicitly guarantees the LED
+    // string is powered regardless.
+    pinMode(TFT_BL, OUTPUT);
+    digitalWrite(TFT_BL, TFT_BACKLIGHT_ON);
+
     tft.fillScreen(TFT_BLACK);
 
     /* ---- display driver ---- */
     disp = lv_display_create(320, 240);
     lv_display_set_flush_cb(disp, &LVGLDisplay::disp_flush);
-    static lv_color_t draw_buf1[320 * 10];       //  6,400 B;       // ~25 KB in .bss
+    static lv_color_t draw_buf1[320 * 10];
     lv_display_set_buffers(disp, draw_buf1, NULL,
                            sizeof(draw_buf1),
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
@@ -129,7 +138,7 @@ void LVGLDisplay::createDashboardUI() {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Candidate list screen (modern flex layout — no deprecated lv_list)*/
+/*  Candidate list screen                                             */
 /* ------------------------------------------------------------------ */
 void LVGLDisplay::createCandidateUI() {
     scr_candidates = lv_obj_create(NULL);
@@ -211,11 +220,12 @@ void LVGLDisplay::showCandidateList(const CandidateView* items,
         lv_obj_set_width(btn, lv_pct(100));
         lv_obj_set_height(btn, 32);
 
+        char buf[40];
+        snprintf(buf, sizeof(buf), "%s  (%d dBm)",
+                 items[i].mac, (int)items[i].rssi);
+
         lv_obj_t* lbl = lv_label_create(btn);
-        /* ⚠️ Replace `.name` below with the actual field name from your
-         *    display.h `CandidateView` struct (common alternatives:
-         *    `label`, `displayName`, `mac`, or a `.toString()`). */
-        lv_label_set_text(lbl, items[i].mac); 
+        lv_label_set_text(lbl, buf);
         lv_obj_center(lbl);
 
         if (i == selectedIdx) {

@@ -18,11 +18,12 @@ void Application::begin() {
     Serial.println();
     Serial.println("==============================");
     Serial.println(" JBD BMS MONITOR");
-    Serial.println(" ESP32-C3 + SSD1306 I2C");
+    Serial.println(" CYD ESP32 + ST7789 + LVGL");
     Serial.println("==============================");
 
+    // CYD red LED on GPIO4 is ACTIVE-LOW: HIGH = off, LOW = on
     pinMode(ledPin_, OUTPUT);
-    digitalWrite(ledPin_, HIGH);
+    digitalWrite(ledPin_, HIGH);   // start with LED off
 
     mainBtn_.begin();
     bootBtn_.begin();
@@ -40,7 +41,7 @@ void Application::begin() {
         startScan();
     } else {
         display_.showMessage("JBD MONITOR", "READY", "PRESS BTN/BOOT TO SCAN");
-        Serial.println("[SYSTEM] No last device. Press GPIO4 or BOOT");
+        Serial.println("[SYSTEM] No last device. Press BOOT (GPIO0) to scan");
     }
 }
 
@@ -372,6 +373,7 @@ void Application::updateLed() {
     s = state_;
     portEXIT_CRITICAL(&mux_);
 
+    // CYD red LED on GPIO4 is ACTIVE-LOW: LOW = on, HIGH = off
     const bool blink = (s == SystemState::Scanning ||
                         s == SystemState::Connecting ||
                         s == SystemState::Retrying);
@@ -382,9 +384,9 @@ void Application::updateLed() {
             lastBlink = millis();
         }
     } else if (s == SystemState::Data) {
-        digitalWrite(ledPin_, LOW);
+        digitalWrite(ledPin_, LOW);    // steady on
     } else {
-        digitalWrite(ledPin_, HIGH);
+        digitalWrite(ledPin_, HIGH);   // off
     }
 }
 
