@@ -11,6 +11,9 @@ pio run -e esp32-c3-devkitm-1
 Dependencies, framework versions, upload rate, USB CDC flags, and compiler
 settings are defined in [platformio.ini](../platformio.ini).
 
+The firmware uses Arduino framework C++17, 115200-baud monitoring, 921600-baud
+upload, and native USB CDC on boot.
+
 ## Upload and monitor
 
 ```sh
@@ -62,6 +65,15 @@ changing it and disable byte tracing for normal use.
 - Interfaces in [include](../include) isolate these responsibilities for future
   tests or alternate hardware.
 
+Discovery is not filtered by service UUID. `NimbleBmsClient` validates a
+candidate only after connecting by requiring service `FF00`, notification
+characteristic `FF01`, and writable characteristic `FF02`.
+
+At startup, a saved MAC triggers a scan and automatic connection only if that
+address is discovered after the scan settle period. New connections are saved
+to NVS only after the JBD characteristics and notification subscription have
+been verified.
+
 ## Verification checklist
 
 Before merging firmware changes:
@@ -73,11 +85,16 @@ Before merging firmware changes:
 5. Confirm a reconnect occurs after reset.
 6. Test scan cancellation and selection cycling.
 7. Disconnect the BMS radio and confirm retry/connection-loss handling.
-8. Confirm the OLED and serial messages remain readable.
+8. Wait for a no-data timeout and confirm the reconnect attempts are paced by
+   the configured retry delay.
+9. Confirm the status LED blinks during scan/connect/retry and is driven low
+   while valid data is received.
+10. Confirm the OLED and serial messages remain readable.
 
 ## Generated files
 
 Do not commit `.pio`, downloaded dependency copies, build firmware, compilation
 databases, or machine-specific VS Code settings. See [.gitignore](../.gitignore).
-Keep [.vscode/extensions.json](../.vscode/extensions.json) if it contains
-shareable extension recommendations.
+
+No automated tests are currently implemented; [test](../test) is a PlatformIO
+test placeholder. Requiring hardware in the verification checklist is intentional.

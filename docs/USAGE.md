@@ -9,6 +9,10 @@ At startup the firmware:
 3. Starts a scan and automatically selects that address when it is found, or
    displays the ready prompt when no saved address exists.
 
+The startup scan follows the same 1.5-second discovery-settle period as a manual
+scan. Automatic connection occurs only when the saved address is among the
+discovered candidates after they are sorted.
+
 ## Controls
 
 Both the main button on GPIO4 and the ESP32-C3 BOOT button on GPIO9 use the
@@ -37,7 +41,10 @@ the selection, `*` marks the saved last device, and `+` marks the default MAC
 configured in [include/config.h](../include/config.h).
 
 The scanner records BLE MAC addresses. It validates a candidate as JBD only when
-connection succeeds and the expected characteristics are present.
+connection succeeds and service `FF00` contains notify characteristic `FF01`
+and writable characteristic `FF02`. The client tries both public and random BLE
+address types. Generic BLE devices can therefore appear in the list and still
+be rejected when selected.
 
 ## Dashboard
 
@@ -56,6 +63,9 @@ The live dashboard displays:
 The serial output provides state transitions, scan results, retry attempts,
 parser errors, and BLE diagnostics at 115200 baud.
 
+The status LED blinks every 500 ms while scanning, connecting, or retrying. It
+is driven low while valid data is being received and high in other states.
+
 ## Changing the BMS
 
 To select a different JBD device:
@@ -73,7 +83,15 @@ do not erase the previous saved address.
 There is no on-screen clear command in the current firmware. To clear it in a
 development build, invoke
 `PreferencesLastMacStore::clear()` during startup, upload once, then remove the
-call. A normal power cycle does not clear NVS.
+call. This is a development-only procedure in the current firmware. A normal
+power cycle does not clear NVS.
+
+## Reconnection and timeouts
+
+The firmware sends a JBD basic-information request every 3 seconds. If the BLE
+connection is lost or no data is received for 15 seconds, it attempts the saved
+device every 3 seconds up to 10 times. The user can stop retries with a short
+button press.
 
 ## Limits and safety
 

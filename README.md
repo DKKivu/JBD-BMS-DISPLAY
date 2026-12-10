@@ -23,7 +23,7 @@ shows live battery telemetry.
 | OLED SCL | 7 | 400 kHz |
 | Main button | 4 | Active-low, internal pull-up |
 | BOOT button | 9 | Active-low, internal pull-up |
-| Status LED | 8 | On for idle/fallback states; off while receiving data |
+| Status LED | 8 | Blinks while scanning/connecting/retrying; driven low while receiving data |
 
 Use a **3.3 V compatible** SSD1306 display and wire both buttons between the
 listed GPIO and GND. Connect a common ground between the display and ESP32-C3.
@@ -83,7 +83,9 @@ See [docs/USAGE.md](docs/USAGE.md) for operating instructions and
   configured default MAC address.
 
 The firmware requests basic BMS data every 3 seconds. If data stops for 15
-seconds or the connection is lost, it retries the saved device up to 10 times.
+seconds or the connection is lost, it retries the saved device up to 10 times
+with a 3-second delay between attempts. A scan also ends after 20 seconds when
+no candidates were found.
 
 ## Troubleshooting
 
@@ -93,6 +95,8 @@ seconds or the connection is lost, it retries the saved device up to 10 times.
   app or another central is disconnected.
 - Confirm candidates expose service `FF00` with notify characteristic `FF01` and
   writable characteristic `FF02`.
+- A generic BLE device may appear in the candidate list, but it is rejected when
+  the required JBD service and characteristics are not available.
 - If upload fails, hold BOOT while resetting the board, then retry upload.
 - To update the preferred BMS, scan, choose another candidate, and long-press.
   The selected MAC is saved in NVS only after a successful JBD connection.
@@ -106,7 +110,11 @@ docs/     Hardware, usage, and development documentation
 test/     PlatformIO test location
 ```
 
-## Disclaimer
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
+## Safety
 
 This firmware reads telemetry but does not modify BMS protection limits or
 settings. Battery systems can be hazardous; use appropriate electrical safety
