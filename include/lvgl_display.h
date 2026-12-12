@@ -6,7 +6,6 @@
 #include <freertos/semphr.h>
 #include <functional>
 
-// Mutex accessor for the LVGL task in main.cpp
 SemaphoreHandle_t lvglGetMutex();
 
 namespace bms {
@@ -67,6 +66,14 @@ private:
     lv_obj_t* lbl_ntc       = nullptr;
     lv_obj_t* lbl_rem_ah    = nullptr;
     lv_obj_t* lbl_nom_ah    = nullptr;
+
+    // Power-over-time chart (adaptive Y range in WATTS)
+    lv_obj_t*          chart_pow_            = nullptr;
+    lv_chart_series_t* chart_ser_            = nullptr;
+    uint32_t           last_chart_sample_at_ = 0;
+    uint32_t           last_chart_decay_at_  = 0;
+    float              chart_peak_w_         = 50.0f;
+    int32_t            chart_range_w_        = 100;
 
     lv_obj_t* list_container = nullptr;
     lv_obj_t* lbl_msg_l1     = nullptr;

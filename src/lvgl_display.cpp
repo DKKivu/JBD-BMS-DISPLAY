@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 
 namespace {
 
@@ -76,7 +77,6 @@ void LVGLDisplay::begin() {
 
     tft.init();
     tft.setRotation(1);
-    // *** No initDMA(), no setSwapBytes() — pushColors handles swap itself ***
     pinMode(TFT_BL, OUTPUT);
     digitalWrite(TFT_BL, TFT_BACKLIGHT_ON);
     tft.fillScreen(TFT_BLACK);
@@ -86,9 +86,6 @@ void LVGLDisplay::begin() {
     disp = lv_display_create(320, 240);
     lv_display_set_flush_cb(disp, &LVGLDisplay::disp_flush);
 
-    // *** Single buffer 320x20 = 12.8 KB ***
-    // Larger than the old 320x10 (6.4 KB) = fewer SPI transactions = fewer
-    // tearing artifacts, still fits DRAM easily.
     static lv_color_t draw_buf1[320 * 20];
     lv_display_set_buffers(disp, draw_buf1, NULL,
                            sizeof(draw_buf1),
@@ -119,7 +116,6 @@ void LVGLDisplay::begin() {
                         LV_EVENT_LONG_PRESSED, this);
     lv_obj_add_event_cb(scr_message,     &LVGLDisplay::event_long_press_cb,
                         LV_EVENT_LONG_PRESSED, this);
-    // scr_candidates + list_container: intentionally NOT registered
 
     lv_screen_load(scr_start);
 }
@@ -133,7 +129,6 @@ void LVGLDisplay::disp_flush(lv_display_t* d,
     const uint32_t w = area->x2 - area->x1 + 1;
     const uint32_t h = area->y2 - area->y1 + 1;
 
-    // *** Blocking pushColors — reliable on every CYD variant ***
     self->tft.startWrite();
     self->tft.setAddrWindow(area->x1, area->y1, w, h);
     self->tft.pushColors((uint16_t*)px_map, w * h, true);
@@ -316,18 +311,20 @@ void LVGLDisplay::showWaitingForDataScreen(const char* mac) {
 }
 
 /* ================================================================== */
-/*  Dashboard                                                         */
+/*  Dashboard — full-width power chart bottom third                   */
 /* ================================================================== */
 void LVGLDisplay::createDashboardUI() {
     scr_main = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(scr_main, lv_color_black(), 0);
 
+    /* Title (y 6..26) */
     lv_obj_t* title = lv_label_create(scr_main);
     lv_label_set_text(title, "JBD BMS");
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_align(title, LV_ALIGN_TOP_LEFT, 8, 6);
 
+    /* SCAN button (y 4..34) */
     lv_obj_t* btn_scan = lv_button_create(scr_main);
     lv_obj_set_size(btn_scan, 80, 30);
     lv_obj_align(btn_scan, LV_ALIGN_TOP_RIGHT, -8, 4);
@@ -337,13 +334,14 @@ void LVGLDisplay::createDashboardUI() {
     lv_label_set_text(lbl_scan, "SCAN");
     lv_obj_center(lbl_scan);
 
+    /* SOC arc — 70×70 at (8, 34) */
     arc_soc = lv_arc_create(scr_main);
-    lv_obj_set_size(arc_soc, 80, 80);
-    lv_obj_align(arc_soc, LV_ALIGN_TOP_LEFT, 8, 55);
+    lv_obj_set_size(arc_soc, 70, 70);
+    lv_obj_set_pos(arc_soc, 8, 34);
     lv_arc_set_range(arc_soc, 0, 100);
     lv_arc_set_value(arc_soc, 0);
     lv_obj_set_style_arc_color(arc_soc, lv_color_hex(0x00FF00), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_width(arc_soc, 8, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(arc_soc, 7, LV_PART_INDICATOR);
     lv_obj_set_clickable(arc_soc, false);
 
     lbl_soc_arc = lv_label_create(scr_main);
@@ -352,8 +350,10 @@ void LVGLDisplay::createDashboardUI() {
     lv_obj_set_style_text_font(lbl_soc_arc, &lv_font_montserrat_20, 0);
     lv_obj_align_to(lbl_soc_arc, arc_soc, LV_ALIGN_CENTER, 0, 0);
 
+    /* 3×3 grid — rows end at y=154 */
     const int col_x[] = {100, 172, 244};
-    const int row_y[] = {40, 108, 176};
+    const int row_y[] = {32, 74, 116};
+
     auto make_block = [&](int col, int row, const char* caption, lv_obj_t*& out) {
         lv_obj_t* t = lv_label_create(scr_main);
         lv_label_set_text(t, caption);
@@ -379,12 +379,41 @@ void LVGLDisplay::createDashboardUI() {
     make_block(1, 2, "Nom",    lbl_nom_ah);
     make_block(2, 2, "NTC",    lbl_ntc);
 
-    lv_obj_t* hint = lv_label_create(scr_main);
-    lv_label_set_text(hint, "hold 2s = back/scan");
-    lv_obj_set_style_text_color(hint, lv_color_hex(0x666666), 0);
-    lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
-    lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -2);
-    lv_obj_set_clickable(hint, false);
+    /* ────── Power chart: full width, bottom third ────── */
+    chart_pow_ = lv_chart_create(scr_main);
+    lv_obj_set_pos(chart_pow_, 8, 158);
+    lv_obj_set_size(chart_pow_, 304, 78);           // ends at (312, 236)
+
+    lv_chart_set_type(chart_pow_, LV_CHART_TYPE_LINE);
+    lv_chart_set_point_count(chart_pow_, 60);
+    lv_chart_set_range(chart_pow_, LV_CHART_AXIS_PRIMARY_Y,
+                       -chart_range_w_, chart_range_w_);
+    lv_chart_set_div_line_count(chart_pow_, 3, 0);  // 3 horiz lines → 0 W is middle
+
+    lv_obj_set_style_bg_color(chart_pow_, lv_color_hex(0x0A0A14), 0);
+    lv_obj_set_style_border_color(chart_pow_, lv_color_hex(0x333333), 0);
+    lv_obj_set_style_border_width(chart_pow_, 1, 0);
+    lv_obj_set_style_pad_all(chart_pow_, 2, 0);
+    lv_obj_set_style_line_color(chart_pow_, lv_color_hex(0x303040), LV_PART_MAIN);
+    lv_obj_set_style_line_width(chart_pow_, 2, LV_PART_ITEMS);
+    lv_obj_set_style_line_color(chart_pow_, lv_color_hex(0x00FF66), LV_PART_ITEMS);
+
+    chart_ser_ = lv_chart_add_series(chart_pow_,
+                                     lv_color_hex(0x00FF66),
+                                     LV_CHART_AXIS_PRIMARY_Y);
+
+    /* Pre-fill flat line at 0 W */
+    for (int i = 0; i < 60; ++i)
+        lv_chart_set_next_value(chart_pow_, chart_ser_, 0);
+
+    /* "P(t)" overlay label — top-left of chart, drawn on top */
+    lv_obj_t* chart_lbl = lv_label_create(scr_main);
+    lv_label_set_text(chart_lbl, "P(t)");
+    lv_obj_set_style_text_color(chart_lbl, lv_color_hex(0x666666), 0);
+    lv_obj_set_style_text_font(chart_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_align_to(chart_lbl, chart_pow_, LV_ALIGN_TOP_LEFT, 4, 2);
+    lv_obj_set_clickable(chart_lbl, false);
+    lv_obj_move_foreground(chart_lbl);
 }
 
 /* ================================================================== */
@@ -494,18 +523,47 @@ void LVGLDisplay::showDashboard(const Data& d) {
     float nomAh = d.nominalAh;
     if (nomAh <= 0.0f) {
         nomAh = config::kBatteryCapacityAh;
-        if (remAh <= 0.0f) {
-            remAh = nomAh * (d.soc / 100.0f);
-        }
+        if (remAh <= 0.0f) remAh = nomAh * (d.soc / 100.0f);
     }
-    snprintf(buf, sizeof(buf), "%.1fAh", remAh);
-    lv_label_set_text(lbl_rem_ah, buf);
-    snprintf(buf, sizeof(buf), "%.1fAh", nomAh);
-    lv_label_set_text(lbl_nom_ah, buf);
+    snprintf(buf, sizeof(buf), "%.1fAh", remAh); lv_label_set_text(lbl_rem_ah, buf);
+    snprintf(buf, sizeof(buf), "%.1fAh", nomAh); lv_label_set_text(lbl_nom_ah, buf);
 
     lv_arc_set_value(arc_soc, d.soc);
     snprintf(buf, sizeof(buf), "%d%%", (int)d.soc);
     lv_label_set_text(lbl_soc_arc, buf);
+
+    /* ────── Adaptive power chart (W) ────── */
+    if (chart_pow_ && chart_ser_ &&
+        (millis() - last_chart_sample_at_ >= 300)) {
+
+        const uint32_t now = millis();
+
+        // Peak |W| since last decay
+        const float absW = fabsf(d.power);
+        if (absW > chart_peak_w_) chart_peak_w_ = absW;
+
+        // Decay 10% every 30 s, but don't shrink below 50 W
+        if (now - last_chart_decay_at_ > 30000 && chart_peak_w_ > 50.0f) {
+            chart_peak_w_ *= 0.9f;
+            last_chart_decay_at_ = now;
+        }
+
+        // Range = peak * 1.5 + 20, rounded up to nearest 50
+        int32_t newRange = (int32_t)(chart_peak_w_ * 1.5f) + 20;
+        newRange = ((newRange + 49) / 50) * 50;
+        if (newRange < 100)  newRange = 100;
+        if (newRange > 5000) newRange = 5000;
+
+        if (newRange != chart_range_w_) {
+            chart_range_w_ = newRange;
+            lv_chart_set_range(chart_pow_, LV_CHART_AXIS_PRIMARY_Y,
+                               -chart_range_w_, chart_range_w_);
+        }
+
+        // Push sample — sign preserved (charge = +, discharge = −)
+        lv_chart_set_next_value(chart_pow_, chart_ser_, (int32_t)d.power);
+        last_chart_sample_at_ = now;
+    }
 
     lv_screen_load(scr_main);
 }
