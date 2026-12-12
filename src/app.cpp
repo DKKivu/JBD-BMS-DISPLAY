@@ -28,6 +28,7 @@ void Application::begin() {
     Serial.println(" JBD BMS MONITOR");
     Serial.println(" CYD ESP32 + ST7789 + LVGL + FreeRTOS");
     Serial.println("==============================");
+    Serial.printf("[SYS] CPU %lu MHz\n", (unsigned long)getCpuFrequencyMhz());
 
     pinMode(ledPin_, OUTPUT);
     digitalWrite(ledPin_, HIGH);
@@ -38,18 +39,17 @@ void Application::begin() {
     client_.begin();
     client_.setDataCallback([this](const Data& d) { onDataReceived(d); });
 
-    // ───── BLE worker queues + task ─────
     bleConnectQueue_       = xQueueCreate(2, sizeof(BleConnectCmd));
     bleConnectResultQueue_ = xQueueCreate(2, sizeof(BleConnectResult));
 
-    xTaskCreatePinnedToCore(
+    // Unpinned: scheduler picks the less-loaded core
+    xTaskCreate(
         &Application::bleWorkerTaskEntry,
         "ble_worker",
         8192,
         this,
         3,
-        nullptr,
-        1);
+        nullptr);
 
     lastMac_ = store_.load();
     setState(SystemState::Idle);
@@ -74,7 +74,6 @@ void Application::loop() {
     const bool longPress  = mainBtn_.consumeLongPress()  || bootBtn_.consumeLongPress();
     handleButtons(shortPress, longPress);
 
-    // Poll BLE worker result (non-blocking)
     processConnectResult();
 
     SystemState sCurr;
@@ -207,7 +206,7 @@ void Application::requestPrimaryAction() {
     }
 }
 
-// ─────────────── State / state machine ───────────────
+// ─────────────── State machine ───────────────
 
 void Application::setState(SystemState s) {
     SystemState prev;
@@ -368,7 +367,7 @@ void Application::connectToSelected() {
 
     setState(SystemState::Connecting);
     display_.showConnectingScreen(mac);
-    display_.forceRender();   // mutex-protected, brief
+    display_.forceRender();
 
     BleConnectCmd cmd;
     strncpy(cmd.mac, mac, sizeof(cmd.mac) - 1);
@@ -396,7 +395,6 @@ void Application::processConnectResult() {
     portEXIT_CRITICAL(&mux_);
 
     if (s != SystemState::Connecting) {
-        // stale result — user aborted
         Serial.printf("[BLE] stale result ignored (state=%s)\n", stateName(s));
         if (res.success && client_.isConnected()) client_.disconnect();
         return;
@@ -490,7 +488,7 @@ void Application::performRetry() {
     display_.showMessage("RECONNECTING", lastMac_.c_str(), "RETRYING...");
 
     selectIndex_ = 0;
-    connectToSelected();   // async — returns immediately
+    connectToSelected();
 }
 
 void Application::checkConnection() {
@@ -664,6 +662,10 @@ void Application::updateDemoData() {
     d.cycles    = 42;
     d.cellCount = 4;
     d.ntcCount  = 3;
+
+    // Live capacity fields for demo
+    d.nominalAh   = config::kBatteryCapacityAh;
+    d.remainingAh = d.nominalAh * (d.soc / 100.0f);
 
     display_.showDashboard(d);
 }
