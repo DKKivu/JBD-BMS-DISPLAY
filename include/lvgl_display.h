@@ -2,7 +2,12 @@
 #include "display.h"
 #include <lvgl.h>
 #include <TFT_eSPI.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <functional>
+
+// Mutex accessor for the LVGL task in main.cpp
+SemaphoreHandle_t lvglGetMutex();
 
 namespace bms {
 
@@ -10,13 +15,9 @@ class LVGLDisplay : public IDisplay {
 public:
     LVGLDisplay();
     void begin() override;
-    void showMessage(const char* l1,
-                     const char* l2 = "",
-                     const char* l3 = "") override;
+    void showMessage(const char* l1, const char* l2 = "", const char* l3 = "") override;
     void showDashboard(const Data& data) override;
-    void showCandidateList(const CandidateView* items,
-                           int count,
-                           int selectedIdx) override;
+    void showCandidateList(const CandidateView* items, int count, int selectedIdx) override;
     void showStartScreen() override;
     void showScanningUI() override;
     void updateScanStatus(int candidateCount) override;
@@ -55,7 +56,6 @@ private:
     lv_obj_t* lbl_connect_title = nullptr;
     lv_obj_t* lbl_connect_mac   = nullptr;
 
-    // Dashboard widgets
     lv_obj_t* arc_soc       = nullptr;
     lv_obj_t* lbl_soc_arc   = nullptr;
     lv_obj_t* lbl_voltage   = nullptr;
@@ -63,10 +63,10 @@ private:
     lv_obj_t* lbl_power     = nullptr;
     lv_obj_t* lbl_temp      = nullptr;
     lv_obj_t* lbl_cycles    = nullptr;
-    lv_obj_t* lbl_cells     = nullptr;   // NEW
-    lv_obj_t* lbl_ntc       = nullptr;   // NEW
-    lv_obj_t* lbl_rem_ah    = nullptr;   // NEW
-    lv_obj_t* lbl_nom_ah    = nullptr;   // NEW
+    lv_obj_t* lbl_cells     = nullptr;
+    lv_obj_t* lbl_ntc       = nullptr;
+    lv_obj_t* lbl_rem_ah    = nullptr;
+    lv_obj_t* lbl_nom_ah    = nullptr;
 
     lv_obj_t* list_container = nullptr;
     lv_obj_t* lbl_msg_l1     = nullptr;
@@ -82,11 +82,8 @@ private:
     std::function<void()>    onDemo_;
     std::function<void()>    onRescan_;
 
-    static void disp_flush(lv_display_t* disp,
-                           const lv_area_t* area,
-                           uint8_t* px_map);
-    static void touch_read(lv_indev_t* indev,
-                           lv_indev_data_t* data);
+    static void disp_flush(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map);
+    static void touch_read(lv_indev_t* indev, lv_indev_data_t* data);
     static uint32_t tick_get_cb();
 
     void createStartUI();

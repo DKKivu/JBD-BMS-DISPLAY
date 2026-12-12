@@ -3,6 +3,8 @@
 #include <array>
 #include <string>
 #include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 
 #include "config.h"
 #include "bms_types.h"
@@ -26,107 +28,15 @@ public:
     void begin();
     void loop();
 
-    // -----------------------------------------------------------------
-    //  Touch-action wrappers (called from LVGL event callbacks)
-    // -----------------------------------------------------------------
-    void requestStart() {
-        Serial.println("[UI] START requested");
-        demoMode_     = false;
-        errorPending_ = false;
-        startScan();
-    }
-
-    void requestDemo() {
-        if (demoMode_) return;
-        if (client_.isConnected()) {
-            Serial.println("[DEMO] refused: BLE already connected");
-            return;
-        }
-        Serial.println("[DEMO] entering demo mode");
-        demoMode_      = true;
-        demoStartedAt_ = millis();
-        errorPending_  = false;
-
-        portENTER_CRITICAL(&mux_);
-        connectDeadlineAt_ = 0;
-        portEXIT_CRITICAL(&mux_);
-
-        setState(SystemState::Data);
-        lastDashboardAt_ = 0;
-        updateDemoData();
-    }
-
-    void requestScan() {
-        Serial.println("[UI] SCAN requested");
-        demoMode_     = false;
-        errorPending_ = false;
-        startScan();
-    }
-
-    void requestRescan() {
-        Serial.println("[UI] RESCAN requested");
-        startScan();
-        display_.showScanningUI();
-        lastScanStatusUpdate_ = 0;
-    }
-
-    void requestCancel() {
-        if (demoMode_) { exitDemo(); return; }
-        SystemState s;
-        portENTER_CRITICAL(&mux_);
-        s = state_;
-        portEXIT_CRITICAL(&mux_);
-        if (s == SystemState::Scanning || s == SystemState::Selecting) {
-            autoConnect_ = false;
-            stopScan();
-        }
-    }
-
-    void requestSelect(int idx) {
-        if (idx < 0 || idx >= client_.candidateCount()) return;
-        Serial.printf("[UI] select candidate %d\n", idx);
-        selectIndex_ = idx;
-        drawCandidateList();
-    }
-
-    void requestConnect(int idx) {
-        if (idx < 0 || idx >= client_.candidateCount()) return;
-        selectIndex_ = idx;
-        connectToSelected();
-    }
-
-    void requestPrimaryAction() {
-        if (demoMode_) { exitDemo(); return; }
-
-        SystemState s;
-        portENTER_CRITICAL(&mux_);
-        s = state_;
-        portEXIT_CRITICAL(&mux_);
-
-        switch (s) {
-            case SystemState::Scanning:
-                autoConnect_ = false;
-                stopScan();
-                break;
-            case SystemState::Selecting:
-                connectToSelected();
-                break;
-            case SystemState::Connecting:
-                client_.disconnect();
-                setState(SystemState::Idle);
-                break;
-            case SystemState::Retrying:
-                retryCount_ = 0;
-                setState(SystemState::Idle);
-                break;
-            case SystemState::Connected:
-            case SystemState::Data:
-                startScan();
-                break;
-            default:
-                break;
-        }
-    }
+    // Touch-action wrappers
+    void requestStart();
+    void requestDemo();
+    void requestScan();
+    void requestRescan();
+    void requestCancel();
+    void requestSelect(int idx);
+    void requestConnect(int idx);
+    void requestPrimaryAction();
 
 private:
     IBMSClient&    client_;
@@ -160,6 +70,15 @@ private:
     bool           demoMode_      = false;
     uint32_t       demoStartedAt_ = 0;
 
+    // ───── FreeRTOS BLE worker ─────
+    QueueHandle_t  bleConnectQueue_       = nullptr;
+    QueueHandle_t  bleConnectResultQueue_ = nullptr;
+    volatile bool  abortConnectRequested_ = false;
+
+    static void bleWorkerTaskEntry(void* param);
+    void        bleWorkerLoop();
+    void        processConnectResult();
+
     std::array<CandidateView, config::kMaxCandidates> views_;
 
     void setState(SystemState s);
@@ -170,7 +89,6 @@ private:
     bool tryEnterSelecting();
     void drawCandidateList();
     void connectToSelected();
-    bool attemptConnect(const char* mac);
 
     void enterRetry(const char* why);
     void performRetry();
@@ -183,8 +101,8 @@ private:
     void updateLed();
     void drawDashboardIfDue();
 
-    void checkBootMacResetHold();    // NEW: 10 s BOOT hold -> MAC reset
-    void resetStoredMac();           // NEW: clear NVS + RAM
+    void checkBootMacResetHold();
+    void resetStoredMac();
 
     void exitDemo();
     void updateDemoData();

@@ -4,6 +4,13 @@
 #include <cstring>
 #include <cmath>
 
+namespace {
+
+struct BleConnectCmd    { char mac[18]; };
+struct BleConnectResult { char mac[18]; bool success; };
+
+} // namespace
+
 namespace bms {
 
 Application::Application(IBMSClient&    client,
@@ -19,7 +26,7 @@ void Application::begin() {
     Serial.println();
     Serial.println("==============================");
     Serial.println(" JBD BMS MONITOR");
-    Serial.println(" CYD ESP32 + ST7789 + LVGL");
+    Serial.println(" CYD ESP32 + ST7789 + LVGL + FreeRTOS");
     Serial.println("==============================");
 
     pinMode(ledPin_, OUTPUT);
@@ -30,6 +37,19 @@ void Application::begin() {
     display_.begin();
     client_.begin();
     client_.setDataCallback([this](const Data& d) { onDataReceived(d); });
+
+    // ───── BLE worker queues + task ─────
+    bleConnectQueue_       = xQueueCreate(2, sizeof(BleConnectCmd));
+    bleConnectResultQueue_ = xQueueCreate(2, sizeof(BleConnectResult));
+
+    xTaskCreatePinnedToCore(
+        &Application::bleWorkerTaskEntry,
+        "ble_worker",
+        8192,
+        this,
+        3,
+        nullptr,
+        1);
 
     lastMac_ = store_.load();
     setState(SystemState::Idle);
@@ -47,14 +67,15 @@ void Application::loop() {
     mainBtn_.update();
     bootBtn_.update();
 
-    checkBootMacResetHold();   // 10 s BOOT hold -> MAC reset
-
+    checkBootMacResetHold();
     updateLed();
 
     const bool shortPress = mainBtn_.consumeShortPress() || bootBtn_.consumeShortPress();
     const bool longPress  = mainBtn_.consumeLongPress()  || bootBtn_.consumeLongPress();
-
     handleButtons(shortPress, longPress);
+
+    // Poll BLE worker result (non-blocking)
+    processConnectResult();
 
     SystemState sCurr;
     portENTER_CRITICAL(&mux_);
@@ -85,6 +106,108 @@ void Application::loop() {
 
     delay(10);
 }
+
+// ─────────────── Touch-action wrappers ───────────────
+
+void Application::requestStart() {
+    Serial.println("[UI] START requested");
+    demoMode_     = false;
+    errorPending_ = false;
+    startScan();
+}
+
+void Application::requestDemo() {
+    if (demoMode_) return;
+    if (client_.isConnected()) return;
+
+    Serial.println("[DEMO] entering demo mode");
+    demoMode_      = true;
+    demoStartedAt_ = millis();
+    errorPending_  = false;
+    portENTER_CRITICAL(&mux_);
+    connectDeadlineAt_ = 0;
+    portEXIT_CRITICAL(&mux_);
+    setState(SystemState::Data);
+    lastDashboardAt_ = 0;
+    updateDemoData();
+}
+
+void Application::requestScan() {
+    Serial.println("[UI] SCAN requested");
+    demoMode_     = false;
+    errorPending_ = false;
+    startScan();
+}
+
+void Application::requestRescan() {
+    Serial.println("[UI] RESCAN requested");
+    startScan();
+    display_.showScanningUI();
+    lastScanStatusUpdate_ = 0;
+}
+
+void Application::requestCancel() {
+    if (demoMode_) { exitDemo(); return; }
+    SystemState s;
+    portENTER_CRITICAL(&mux_);
+    s = state_;
+    portEXIT_CRITICAL(&mux_);
+    if (s == SystemState::Scanning || s == SystemState::Selecting) {
+        autoConnect_ = false;
+        stopScan();
+    }
+}
+
+void Application::requestSelect(int idx) {
+    if (idx < 0 || idx >= client_.candidateCount()) return;
+    selectIndex_ = idx;
+    drawCandidateList();
+}
+
+void Application::requestConnect(int idx) {
+    if (idx < 0 || idx >= client_.candidateCount()) return;
+    selectIndex_ = idx;
+    connectToSelected();
+}
+
+void Application::requestPrimaryAction() {
+    if (demoMode_) { exitDemo(); return; }
+
+    SystemState s;
+    portENTER_CRITICAL(&mux_);
+    s = state_;
+    portEXIT_CRITICAL(&mux_);
+
+    switch (s) {
+        case SystemState::Scanning:
+            autoConnect_ = false;
+            stopScan();
+            break;
+        case SystemState::Selecting:
+            connectToSelected();
+            break;
+        case SystemState::Connecting:
+            abortConnectRequested_ = true;
+            portENTER_CRITICAL(&mux_);
+            connectDeadlineAt_ = 0;
+            state_             = SystemState::Idle;
+            portEXIT_CRITICAL(&mux_);
+            display_.showStartScreen();
+            break;
+        case SystemState::Retrying:
+            retryCount_ = 0;
+            setState(SystemState::Idle);
+            break;
+        case SystemState::Connected:
+        case SystemState::Data:
+            startScan();
+            break;
+        default:
+            break;
+    }
+}
+
+// ─────────────── State / state machine ───────────────
 
 void Application::setState(SystemState s) {
     SystemState prev;
@@ -205,8 +328,7 @@ bool Application::tryEnterSelecting() {
     selectIndex_ = 0;
     setState(SystemState::Selecting);
 
-    const bool autoConnectToTop = autoConnect_ &&
-                                  n > 0 &&
+    const bool autoConnectToTop = autoConnect_ && n > 0 &&
                                   client_.candidateAt(0).isLastConnected;
     autoConnect_ = false;
 
@@ -230,22 +352,11 @@ void Application::drawCandidateList() {
     display_.showCandidateList(views_.data(), n, selectIndex_);
 }
 
+// ─────────────── Async connect ───────────────
+
 void Application::connectToSelected() {
     if (selectIndex_ < 0 || selectIndex_ >= client_.candidateCount()) return;
     const char* mac = client_.candidateAt(selectIndex_).mac;
-
-    if (attemptConnect(mac)) return;
-
-    // attemptConnect already showed CONNECT FAILED for 1 s.
-    if (client_.candidateCount() > 0) {
-        setState(SystemState::Selecting);
-    } else {
-        setState(SystemState::Idle);
-    }
-}
-
-bool Application::attemptConnect(const char* mac) {
-    if (client_.isConnected()) client_.disconnect();
 
     if (connectDeadlineAt_ == 0) {
         portENTER_CRITICAL(&mux_);
@@ -257,37 +368,106 @@ bool Application::attemptConnect(const char* mac) {
 
     setState(SystemState::Connecting);
     display_.showConnectingScreen(mac);
-    display_.forceRender();
-    delay(50);
+    display_.forceRender();   // mutex-protected, brief
 
-    if (!client_.connectByMac(mac)) {
-        Serial.printf("[BLE] Connect to %s failed\n", mac);
-        display_.showMessage("CONNECT FAILED", mac, "TRY ANOTHER");
-        display_.forceRender();
-        delay(1000);
-        return false;
+    BleConnectCmd cmd;
+    strncpy(cmd.mac, mac, sizeof(cmd.mac) - 1);
+    cmd.mac[17] = '\0';
+    abortConnectRequested_ = false;
+
+    if (xQueueSend(bleConnectQueue_, &cmd, 0) != pdTRUE) {
+        Serial.println("[BLE] queue full — aborting connect");
+        display_.showMessage("CONNECT FAILED", "QUEUE FULL", "TRY ANOTHER");
+        errorPending_            = true;
+        errorPendingAt_          = millis();
+        errorReturnToCandidates_ = true;
     }
+}
 
-    if (lastMac_ != mac) {
-        store_.save(mac);
-        lastMac_ = mac;
-    }
-    lastRequestAt_ = millis();
+void Application::processConnectResult() {
+    if (!bleConnectResultQueue_) return;
 
-    bool haveData;
+    BleConnectResult res;
+    if (xQueueReceive(bleConnectResultQueue_, &res, 0) != pdTRUE) return;
+
+    SystemState s;
     portENTER_CRITICAL(&mux_);
-    haveData = lastData_.valid;
+    s = state_;
     portEXIT_CRITICAL(&mux_);
 
-    if (haveData) {
-        setState(SystemState::Data);
-    } else {
-        setState(SystemState::Connected);
-        display_.showWaitingForDataScreen(mac);
-        display_.forceRender();
+    if (s != SystemState::Connecting) {
+        // stale result — user aborted
+        Serial.printf("[BLE] stale result ignored (state=%s)\n", stateName(s));
+        if (res.success && client_.isConnected()) client_.disconnect();
+        return;
     }
-    return true;
+
+    if (res.success) {
+        if (lastMac_ != res.mac) {
+            store_.save(res.mac);
+            lastMac_ = res.mac;
+        }
+        lastRequestAt_ = millis();
+
+        bool haveData;
+        portENTER_CRITICAL(&mux_);
+        haveData = lastData_.valid;
+        portEXIT_CRITICAL(&mux_);
+
+        if (haveData) {
+            setState(SystemState::Data);
+        } else {
+            setState(SystemState::Connected);
+            display_.showWaitingForDataScreen(res.mac);
+            display_.forceRender();
+        }
+    } else {
+        Serial.printf("[BLE] connect failed: %s\n", res.mac);
+        display_.showMessage("CONNECT FAILED", res.mac, "TRY ANOTHER");
+        display_.forceRender();
+
+        errorPending_            = true;
+        errorPendingAt_          = millis();
+        errorReturnToCandidates_ = (client_.candidateCount() > 0);
+
+        portENTER_CRITICAL(&mux_);
+        connectDeadlineAt_ = 0;
+        state_             = SystemState::Idle;
+        portEXIT_CRITICAL(&mux_);
+    }
 }
+
+// ─────────────── BLE worker ───────────────
+
+void Application::bleWorkerTaskEntry(void* param) {
+    ((Application*)param)->bleWorkerLoop();
+}
+
+void Application::bleWorkerLoop() {
+    BleConnectCmd cmd;
+    for (;;) {
+        if (xQueueReceive(bleConnectQueue_, &cmd, portMAX_DELAY) != pdTRUE) continue;
+
+        Serial.printf("[BLE-WORKER] connect %s\n", cmd.mac);
+        const bool ok = client_.connectByMac(cmd.mac);
+
+        if (abortConnectRequested_) {
+            Serial.println("[BLE-WORKER] abort requested — disconnecting");
+            if (client_.isConnected()) client_.disconnect();
+            abortConnectRequested_ = false;
+            continue;
+        }
+
+        BleConnectResult res;
+        strncpy(res.mac, cmd.mac, sizeof(res.mac) - 1);
+        res.mac[17] = '\0';
+        res.success = ok;
+        xQueueSend(bleConnectResultQueue_, &res, portMAX_DELAY);
+        Serial.printf("[BLE-WORKER] result %d for %s\n", ok, res.mac);
+    }
+}
+
+// ─────────────── Connection supervision ───────────────
 
 void Application::enterRetry(const char* why) {
     Serial.printf("[RETRY] entered: %s\n", why);
@@ -303,27 +483,14 @@ void Application::enterRetry(const char* why) {
 
 void Application::performRetry() {
     if (retryCount_ >= config::kMaxRetryAttempts || lastMac_.empty()) {
-        Serial.println("[RETRY] gave up");
         setState(SystemState::Disconnected);
         return;
     }
     retryCount_++;
+    display_.showMessage("RECONNECTING", lastMac_.c_str(), "RETRYING...");
 
-    char buf[24];
-    snprintf(buf, sizeof(buf), "RETRY %u/%u", retryCount_, config::kMaxRetryAttempts);
-    Serial.printf("[RETRY] #%u/%u -> %s\n",
-                  retryCount_, config::kMaxRetryAttempts, lastMac_.c_str());
-    display_.showMessage("RECONNECTING", lastMac_.c_str(), buf);
-
-    if (attemptConnect(lastMac_.c_str())) {
-        Serial.println("[RETRY] success");
-        retryCount_ = 0;
-        return;
-    }
-
-    Serial.println("[RETRY] failed, will retry");
-    setState(SystemState::Retrying);
-    retryScheduledAt_ = millis();
+    selectIndex_ = 0;
+    connectToSelected();   // async — returns immediately
 }
 
 void Application::checkConnection() {
@@ -332,7 +499,6 @@ void Application::checkConnection() {
     portENTER_CRITICAL(&mux_);
     s = state_;
     portEXIT_CRITICAL(&mux_);
-
     if (s != SystemState::Connected && s != SystemState::Data) return;
     if (client_.isConnected()) return;
 
@@ -379,17 +545,17 @@ void Application::checkConnectDeadline() {
 
 void Application::abortConnectSession(const char* why) {
     Serial.printf("[ABORT] %s\n", why);
-    client_.disconnect();
+    abortConnectRequested_ = true;
 
     portENTER_CRITICAL(&mux_);
     connectDeadlineAt_ = 0;
     state_             = SystemState::Idle;
     portEXIT_CRITICAL(&mux_);
 
-    retryCount_     = 0;
-    autoConnect_    = false;
-    errorPending_   = true;
-    errorPendingAt_ = millis();
+    retryCount_              = 0;
+    autoConnect_             = false;
+    errorPending_            = true;
+    errorPendingAt_          = millis();
     errorReturnToCandidates_ = (client_.candidateCount() > 0);
 
     display_.showMessage("CONNECTION FAILED", why,
@@ -431,12 +597,10 @@ void Application::requestDataPeriodically() {
 
     lastRequestAt_ = millis();
     client_.requestData();
-    Serial.println("[BLE] Request sent");
 }
 
 void Application::onDataReceived(const Data& d) {
     if (demoMode_) return;
-
     bool becameData = false;
     portENTER_CRITICAL(&mux_);
     lastData_   = d;
@@ -457,10 +621,7 @@ void Application::drawDashboardIfDue() {
     if (millis() - lastDashboardAt_ < config::kDashboardFpsMs) return;
     lastDashboardAt_ = millis();
 
-    if (demoMode_) {
-        updateDemoData();
-        return;
-    }
+    if (demoMode_) { updateDemoData(); return; }
 
     SystemState s;
     Data snapshot;
@@ -470,13 +631,13 @@ void Application::drawDashboardIfDue() {
     portEXIT_CRITICAL(&mux_);
 
     if (s != SystemState::Data) return;
-
     display_.showDashboard(snapshot);
 }
 
+// ─────────────── Demo ───────────────
+
 void Application::exitDemo() {
     if (!demoMode_) return;
-    Serial.println("[DEMO] exiting demo mode");
     demoMode_     = false;
     errorPending_ = false;
     setState(SystemState::Idle);
@@ -485,32 +646,29 @@ void Application::exitDemo() {
 
 void Application::updateDemoData() {
     if (!demoMode_) return;
-
-    const uint32_t t_ms = millis() - demoStartedAt_;
-    const float    s    = t_ms / 1000.0f;
+    const float s = (millis() - demoStartedAt_) / 1000.0f;
 
     Data d{};
     d.valid = true;
-
     const float phase = s * 0.2f;
     d.current     = 8.0f * sinf(phase);
     d.voltage     = 13.2f + 0.4f * sinf(phase * 1.3f);
     d.power       = d.voltage * d.current;
     d.temperature = 25.0f + 4.0f * sinf(s * 0.1f);
-    d.cellCount         = 4;
-    d.ntcCount          = 3;
-    d.nominalAh   = 100.0f;
-    d.remainingAh = d.nominalAh * (d.soc / 100.0f);
 
     float socf = 50.0f + 45.0f * sinf(s * 0.05f);
     if (socf < 0)   socf = 0;
     if (socf > 100) socf = 100;
     d.soc = (int)socf;
 
-    d.cycles = 42;
+    d.cycles    = 42;
+    d.cellCount = 4;
+    d.ntcCount  = 3;
 
     display_.showDashboard(d);
 }
+
+// ─────────────── LED ───────────────
 
 void Application::updateLed() {
     if (demoMode_) {
@@ -548,9 +706,8 @@ void Application::updateLed() {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/*  10 s BOOT hold → clear saved MAC                                  */
-/* ------------------------------------------------------------------ */
+// ─────────────── 10 s BOOT hold = MAC reset ───────────────
+
 void Application::checkBootMacResetHold() {
     static bool     bootWasDown         = false;
     static uint32_t bootDownAt          = 0;
@@ -560,7 +717,6 @@ void Application::checkBootMacResetHold() {
     const uint32_t now      = millis();
 
     if (bootDown && !bootWasDown) {
-        // press-start edge
         bootDownAt         = now;
         veryLongPressFired = false;
         Serial.printf("[BOOT] hold started (reset in %lums)\n",
@@ -578,16 +734,12 @@ void Application::checkBootMacResetHold() {
 
 void Application::resetStoredMac() {
     Serial.println("[BOOT] 10s reached -> MAC reset");
-
-    // Stop BLE & disconnect
     client_.stopScan();
     if (client_.isConnected()) client_.disconnect();
 
-    // Clear saved MAC (NVS + RAM)
     store_.clear();
     lastMac_.clear();
 
-    // Reset internal flags
     demoMode_     = false;
     errorPending_ = false;
     autoConnect_  = false;
@@ -599,7 +751,6 @@ void Application::resetStoredMac() {
     state_             = SystemState::Idle;
     portEXIT_CRITICAL(&mux_);
 
-    // Confirmation banner for kErrorDisplayMs, then auto-return to START
     errorPending_            = true;
     errorPendingAt_          = millis();
     errorReturnToCandidates_ = false;
